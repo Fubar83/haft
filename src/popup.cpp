@@ -1,0 +1,319 @@
+// Searchable menus, command palette, dialogs, toasts, fuzzy matching. All keyboard first.
+#include "internal.h"
+
+namespace fl {
+
+// ------------------------------------------------------------ fuzzy matching
+wchar_t FoldCase(wchar_t c) {
+    if (c < 128) return c >= 'A' && c <= 'Z' ? wchar_t(c + 32) : c;
+    return (wchar_t)(ULONG_PTR)CharLowerW((LPWSTR)(ULONG_PTR)c);
+}
+
+static bool WordStart(Str t, size_t i) {
+    if (!i) return true;
+    wchar_t p = t[i - 1], c = t[i];
+    return p == ' ' || p == '\\' || p == '/' || p == '_' || p == '-' || p == '.' || p == '(' ||
+           (p >= 'a' && p <= 'z' && c >= 'A' && c <= 'Z');
+}
+
+static int MatchFrom(Str t, Str q, size_t start, u64& marks) {
+    int score = 0, run = 0;
+    size_t j = start;
+    marks = 0;
+    for (size_t i = 0; i < q.size(); i++) {
+        if (q[i] == ' ') { run = 0; continue; }
+        wchar_t c = FoldCase(q[i]);
+        size_t from = j;
+        while (j < t.size() && FoldCase(t[j]) != c) j++;
+        if (j == t.size()) return -1;
+        run = j == from && i ? run + 1 : 0;
+        score += 4 + run * 6 + (WordStart(t, j) ? 10 : 0);
+        if (i) score -= Min((int)(j - from), 6);
+        if (j < 64) marks |= 1ull << j;
+        j++;
+    }
+    return Max(0, score * 4 - Min((int)t.size(), 100));    // prefer shorter names on ties
+}
+
+int FuzzyMatch(Str t, Str q, u64* out) {
+    while (!q.empty() && q[0] == ' ') q.remove_prefix(1);
+    if (out) *out = 0;
+    if (q.empty()) return 0;
+    wchar_t c = FoldCase(q[0]);
+    int best = -1;
+    for (size_t s = 0; s < t.size(); s++) {     // the greedy match from each possible start; keep the best
+        if (FoldCase(t[s]) != c) continue;
+        u64 m;
+        int v = MatchFrom(t, q, s, m);
+        if (v < 0) break;                       // later starts have even less text to work with
+        if (v > best) { best = v; if (out) *out = m; }
+    }
+    return best;
+}
+
+// -------------------------------------------------------------- popup basics
+bool Ui::IsOpen(Id id) const { return st->menu == id; }
+void Ui::ClosePopup() { st->menu = 0; st->focus = 0; Redraw(); }
+
+void Ui::OpenMenu(Id id, Vec2 at) {
+    st->in.chars.Clear();       // the character of the key that opened it is not input for it
+    st->in.skip_char = st->in.char_due;
+    st->menu = id;
+    st->menu_at = at;
+    st->menu_sel = -1;
+    st->menu_time = time;
+    st->menu_fresh = true;
+    st->menu_query.Set({});
+    Focus(id ^ 0x5EA);
+}
+
+// Moves drawing to the popup layer and returns the opening animation's progress.
+struct PopupScope {
+    Ui& ui;
+    int layer;
+    Arr<Rect> clips;
+    float t;
+    PopupScope(Ui& u) : ui(u), layer(u.st->layer), clips(u.st->clips) {
+        ui.st->clips = {};
+        ui.st->layer = 1;
+        t = ui.animations ? Clamp((float)((ui.time - ui.st->menu_time) / 0.09), 0.0f, 1.0f) : 1;
+        if (t < 1) ui.st->animating = true;
+        t = 1 - (1 - t) * (1 - t);
+        ui.st->opacity = t;
+    }
+    // Also closes the popup when the user clicks elsewhere or presses Escape. Returns true if dismissed.
+    bool Finish(Rect r, bool done) {
+        UiState& s = *ui.st;
+        bool outside = (s.in.pressed[0] || s.in.pressed[1]) && !r.Contains(ui.mouse) && !s.menu_fresh;
+        bool dismissed = !done && (ui.Key(VK_ESCAPE) || outside);
+        s.menu_fresh = false;
+        if (done || dismissed) ui.ClosePopup();
+        s.opacity = 1;
+        s.clips.Free();
+        s.clips = clips;
+        s.layer = layer;
+        return dismissed;
+    }
+};
+
+static void Panel(Ui& ui, Rect r) {
+    ui.Shadow(r.Offset(0, 6), 6, 20, ui.theme.shadow);
+    ui.Box(r, ui.theme.raised, ui.theme.dark ? Rgb(0xFFFFFF, 0.13f) : ui.theme.border, 5);
+}
+
+// ---------------------------------------------------------------------- menu
+int Ui::Menu(Id id, const MenuItem* items, int count) {
+    if (st->menu != id) return -1;
+    PopupScope p(*this);
+    constexpr float kRowH = 25, kSep = 7;
+    bool search = count > 6;
+    Str query = st->menu_query.View();
+
+    float w = 200, h = search ? 38.0f : 8.0f;
+    int shown = 0;
+    for (int i = 0; i < count; i++) {
+        float tw = TextWidth(items[i].text) + 62;
+        for (Str k = items[i].shortcut; !k.empty();) {
+            size_t bar = k.find(L'|');
+            tw += TextWidth(k.substr(0, bar), {Font::Text, 11}) + 14;
+            k = bar == Str::npos ? Str{} : k.substr(bar + 1);
+        }
+        w = Max(w, tw);
+        bool vis = query.empty() || (!items[i].separator && FuzzyMatch(items[i].text, query) >= 0);
+        if (vis) { h += items[i].separator ? kSep : kRowH; shown++; }
+    }
+    if (!shown) h += kRowH;
+    float x = st->menu_at.x, y = st->menu_at.y;
+    if (x + w > window.x1 - 6) x = Max(6.0f, x - w);
+    if (y + h > window.y1 - 6) y = Max(6.0f, window.y1 - 6 - h);
+    Rect r = Rect{x, y, x + w, y + h}.Offset(0, -5 * (1 - p.t));
+    Panel(*this, r);
+    Rect in = r.Inset(4);
+
+    if (search) {
+        if (TextField(in.CutTop(26), id ^ 0x5EA, st->menu_query, L"Search\u2026", icon::Search, true)) { st->menu_sel = -1; Redraw(); }
+        in.CutTop(4);
+        query = st->menu_query.View();
+    }
+    auto usable = [&](int i) {
+        return !items[i].separator && !items[i].disabled && (query.empty() || FuzzyMatch(items[i].text, query) >= 0);
+    };
+    if (st->menu_sel < 0 && !query.empty())
+        for (int i = 0; i < count && st->menu_sel < 0; i++) if (usable(i)) st->menu_sel = i;
+    int step = Key(VK_DOWN) ? 1 : Key(VK_UP) ? -1 : 0;
+    if (step) {
+        int at = st->menu_sel < 0 && step < 0 ? 0 : st->menu_sel;
+        for (int k = 0; k < count; k++) {
+            at = (at + step + count) % count;
+            if (usable(at)) { st->menu_sel = at; break; }
+        }
+    }
+    int chosen = -1;
+    if (Key(VK_RETURN) && st->menu_sel >= 0) chosen = st->menu_sel;
+
+    if (!shown) Text(in.CutTop(kRowH).Inset(10, 0), L"No matching commands", {}, theme.faint);
+    for (int i = 0; i < count; i++) {
+        const MenuItem& m = items[i];
+        u64 marks = 0;
+        if (!query.empty() && (m.separator || FuzzyMatch(m.text, query, &marks) < 0)) continue;
+        if (m.separator) {
+            Fill(in.CutTop(kSep).Center(w - 16, 1), theme.border);
+            continue;
+        }
+        Rect row = in.CutTop(kRowH);
+        Signal s = Interact(id + 2 + (u64)i * 2, row);
+        if (s.hot && st->moved && st->menu_sel != i && !m.disabled) { st->menu_sel = i; Redraw(); }
+        if (s.clicked && !m.disabled) chosen = i;
+        bool sel = st->menu_sel == i;
+        if (sel) Fill(row, theme.selection, 3);
+        Color fg = m.disabled ? Fade(theme.faint, 0.6f) : theme.text;
+        Rect c = row.Inset(8, 0);
+        Rect ic = c.CutLeft(15);
+        if (m.icon) Icon(ic, m.icon, 13, m.disabled ? fg : sel ? theme.text : theme.muted);
+        c.CutLeft(9);
+        if (!m.disabled) KeyCaps(c, m.shortcut);
+        TextMarked(c, m.text, {}, fg, marks, theme.accent);
+    }
+    p.Finish(r, chosen >= 0);
+    return chosen;
+}
+
+// ------------------------------------------------------------------- palette
+void Ui::OpenPalette(Id id, PaletteState& p, Str query) {
+    p.query = {p.text, (int)ARRAYSIZE(p.text)};
+    p.query.Set(query);
+    p.scroll = {};
+    p.sel = 0;
+    p.changed = true;
+    p.complete = false;
+    OpenMenu(id, {});
+    Focus(id ^ 0x5EA, (int)query.size(), -1);
+}
+
+int Ui::Palette(Id id, PaletteState& p, Str placeholder, const PaletteItem* items, int count) {
+    if (st->menu != id) return -1;
+    PopupScope pop(*this);
+    constexpr float kRowH = 27;
+    float w = Min(620.0f, window.W() - 32);
+    int rows = Clamp((int)((window.H() * 0.65f - 60) / kRowH), 3, 14);
+    float list_h = Max(1, Min(count, rows)) * kRowH;
+    float y = Max(40.0f, window.H() * 0.13f) - 8 * (1 - pop.t);
+    Rect r{(window.W() - w) * 0.5f, y, (window.W() + w) * 0.5f, y + 46 + list_h};
+    Fill(window, Rgb(0x000000, theme.dark ? 0.28f : 0.12f));
+    Panel(*this, r);
+
+    Rect in = r.Inset(5);
+    p.changed = TextField(in.CutTop(32), id ^ 0x5EA, p.query, placeholder, icon::Search, true);
+    in.CutTop(4);
+    p.complete = Key(VK_TAB);
+    if (p.changed) { p.sel = 0; p.scroll = {}; Redraw(); }
+
+    int step = Key(VK_DOWN) ? 1 : Key(VK_UP) ? -1 : Key(VK_NEXT) ? rows - 1 : Key(VK_PRIOR) ? 1 - rows : 0;
+    if (step && count) {
+        bool one = step == 1 || step == -1;
+        p.sel = one ? (p.sel + step + count) % count : Clamp(p.sel + step, 0, count - 1);
+        ScrollTo(p.scroll, p.sel * (double)kRowH, (p.sel + 1) * (double)kRowH, list_h);
+    }
+    p.sel = Clamp(p.sel, 0, Max(0, count - 1));
+    int chosen = Key(VK_RETURN) && count && !p.changed ? p.sel : -1;
+
+    if (!count) Text(in.Inset(12, 0), L"Nothing found", {}, theme.faint);
+    Rect view = in;
+    double content = count * (double)kRowH;
+    BeginScroll(view, id ^ 0x5C0, content, p.scroll);
+    int first = Max(0, (int)(p.scroll.pos / kRowH)), last = Min(count, first + rows + 2);
+    for (int i = first; i < last; i++) {
+        const PaletteItem& m = items[i];
+        float ry = view.y0 + (float)(i * (double)kRowH - p.scroll.pos);
+        Rect row{view.x0, ry, view.x1, ry + kRowH};
+        Signal s = Interact(id + 2 + (u64)i * 2, row);
+        if (s.hot && st->moved && p.sel != i) { p.sel = i; Redraw(); }
+        if (s.clicked) chosen = i;
+        if (p.sel == i) Fill(row, theme.selection, 3);
+        Rect c = row.Inset(10, 0);
+        Rect ic = c.CutLeft(16);
+        if (!m.image || Image(ic, m.image) != Img::Ready) if (m.icon) Icon(ic, m.icon, 13, p.sel == i ? theme.text : theme.muted);
+        c.CutLeft(10);
+        c.CutRight(KeyCaps(c, m.shortcut));
+        float tw = Min(TextWidth(m.text) + 1, c.W());
+        TextMarked(c.CutLeft(tw), m.text, {}, theme.text, m.marks, theme.accent);
+        c.CutLeft(12);
+        if (c.W() > 30) Text(c, m.detail, {Font::Text, 11.5f}, theme.faint, Align::Right);
+    }
+    EndScroll(view, id ^ 0x5C0, content, p.scroll);
+    pop.Finish(r, chosen >= 0);
+    return chosen;
+}
+
+// -------------------------------------------------------------------- dialog
+void Ui::OpenDialog(Id id, TextBuf* field, int sel_to) {
+    OpenMenu(id, {});
+    if (field) Focus(id ^ 0x5EA, 0, sel_to);
+    else st->focus = 0;
+}
+
+int Ui::Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field, bool danger) {
+    if (st->menu != id) return -1;
+    PopupScope pop(*this);
+    float w = Min(500.0f, window.W() - 32), h = 104 + (field ? 40.0f : 0.0f);
+    float y = Max(40.0f, window.H() * 0.24f) - 8 * (1 - pop.t);
+    Rect r{(window.W() - w) * 0.5f, y, (window.W() + w) * 0.5f, y + h};
+    Fill(window, Rgb(0x000000, theme.dark ? 0.28f : 0.12f));
+    Panel(*this, r);
+    Rect in = r.Inset(16, 12);
+    Text(in.CutTop(22), title, {Font::Semibold, 13.5f}, theme.text);
+    Text(in.CutTop(20), detail, {Font::Text, 12}, theme.muted);
+    if (field) { in.CutTop(8); TextField(in.CutTop(30), id ^ 0x5EA, *field, {}); }
+    Rect row = in.CutBottom(28);
+    PushId(id);
+    bool ok = false, cancel = false;
+    float bw = TextWidth(confirm, {Font::Semibold, 12.5f}) + 34;
+    if (danger) {
+        Color keep = theme.accent, on = theme.on_accent;
+        theme.accent = Rgb(0xC9303C);
+        theme.on_accent = Rgb(0xFFFFFF);
+        ok = Button(row.CutRight(Max(bw, 90.0f)), confirm, ButtonKind::Primary);
+        theme.accent = keep;
+        theme.on_accent = on;
+    } else ok = Button(row.CutRight(Max(bw, 90.0f)), confirm, ButtonKind::Primary);
+    row.CutRight(8);
+    cancel = Button(row.CutRight(90), L"Cancel");
+    Text(row, L"Enter to confirm, Esc to cancel", {Font::Text, 11.5f}, theme.faint);
+    PopId();
+    if (Key(VK_RETURN)) ok = true;
+    if (pop.Finish(r, ok || cancel)) cancel = true;
+    return ok ? 1 : cancel ? 0 : -1;
+}
+
+// --------------------------------------------------------------------- toast
+void Ui::Toast(Str text, wchar_t glyph) {
+    st->toast_len = Min((int)text.size(), (int)ARRAYSIZE(st->toast));
+    memcpy(st->toast, text.data(), st->toast_len * sizeof(wchar_t));
+    st->toast_icon = glyph;
+    st->toast_time = time;
+    Redraw();
+}
+
+void DrawToast(Ui& ui) {
+    UiState& s = *ui.st;
+    if (!s.toast_len) return;
+    double age = ui.time - s.toast_time;
+    if (age > 2.8) { s.toast_len = 0; return; }
+    if (age < 2.6) ui.WakeIn(2.6 - age);
+    float t = ui.Animate(0x70A57, age < 2.6 ? 1.0f : 0.0f, 22, 0);
+    if (age >= 2.6) s.animating = true;
+    ui.BeginOverlay();
+    s.opacity = t;
+    Str text{s.toast, (size_t)s.toast_len};
+    float w = Min(ui.TextWidth(text) + (s.toast_icon ? 48 : 28), ui.window.W() - 40);
+    float cx = ui.window.W() * 0.5f, y = ui.window.y1 - 84 + 8 * (1 - t);
+    Rect r{cx - w * 0.5f, y, cx + w * 0.5f, y + 32};
+    Panel(ui, r);
+    Rect in = r.Inset(13, 0);
+    if (s.toast_icon) { ui.Icon(in.CutLeft(14), s.toast_icon, 13, ui.theme.accent); in.CutLeft(8); }
+    ui.Text(in, text, {}, ui.theme.text);
+    s.opacity = 1;
+    ui.EndOverlay();
+}
+
+} // namespace fl

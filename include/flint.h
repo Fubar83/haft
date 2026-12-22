@@ -1,0 +1,329 @@
+// flint - a small, fast, immediate-mode UI library for Windows.
+// All coordinates are DIPs (1/96 inch); drawing snaps to physical pixels.
+#pragma once
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <initializer_list>
+
+struct HWND__;
+
+namespace fl {
+
+using u8 = uint8_t;
+using u16 = uint16_t;
+using u32 = uint32_t;
+using u64 = uint64_t;
+using Id = u64;
+
+// ---------------------------------------------------------------- containers
+template <class T> T Min(T a, T b) { return a < b ? a : b; }
+template <class T> T Max(T a, T b) { return a > b ? a : b; }
+template <class T> T Clamp(T v, T lo, T hi) { return v < lo ? lo : v > hi ? hi : v; }
+// Growable array for trivially copyable types. Call Free() when done.
+template <class T> struct Arr {
+    T* data = nullptr;
+    int n = 0, cap = 0;
+    T& operator[](int i) { return data[i]; }
+    const T& operator[](int i) const { return data[i]; }
+    T* begin() { return data; }
+    T* end() { return data + n; }
+    void Reserve(int want) {
+        if (want <= cap) return;
+        int c = cap ? cap : 16;
+        while (c < want) c += c / 2;
+        T* p = (T*)realloc(data, sizeof(T) * c);
+        if (!p) abort();
+        data = p;
+        cap = c;
+    }
+    T* Grow(int count) { Reserve(n + count); T* p = data + n; n += count; return p; }
+    void Push(const T& v) { T copy = v; *Grow(1) = copy; }
+    void Insert(int i, const T& v) { T copy = v; Grow(1); memmove(data + i + 1, data + i, sizeof(T) * (n - 1 - i)); data[i] = copy; }
+    void Remove(int i) { memmove(data + i, data + i + 1, sizeof(T) * (n - i - 1)); n--; }
+    void Clear() { n = 0; }
+    void Free() { free(data); data = nullptr; n = cap = 0; }
+};
+
+// One shared sort for every element type, instead of a copy of std::sort for each. less(a, b) as usual; not stable.
+template <class T, class F> void Sort(T* data, int n, F less) {
+    qsort_s(data, n, sizeof(T), [](void* f, const void* a, const void* b) {
+        F& lt = *(F*)f;
+        return lt(*(const T*)a, *(const T*)b) ? -1 : lt(*(const T*)b, *(const T*)a) ? 1 : 0;
+    }, &less);
+}
+
+// Non-owning UTF-16 text. Like std::wstring_view, but out-of-range substr clamps instead of throwing,
+// which keeps the C++ exception runtime out of the binary.
+struct Str {
+    static constexpr size_t npos = ~(size_t)0;
+    const wchar_t* p = nullptr;
+    size_t n = 0;
+    constexpr Str() = default;
+    constexpr Str(const wchar_t* s, size_t len) : p(s), n(len) {}
+    constexpr Str(const wchar_t* s) : p(s) { if (s) while (s[n]) n++; }
+    constexpr const wchar_t* data() const { return p; }
+    constexpr size_t size() const { return n; }
+    constexpr bool empty() const { return !n; }
+    constexpr wchar_t operator[](size_t i) const { return p[i]; }
+    constexpr const wchar_t* begin() const { return p; }
+    constexpr const wchar_t* end() const { return p + n; }
+    constexpr void remove_prefix(size_t k) { p += k; n -= k; }
+    Str substr(size_t at, size_t len = npos) const {
+        if (at > n) at = n;
+        return {p + at, len < n - at ? len : n - at};
+    }
+    size_t find(wchar_t c) const { for (size_t i = 0; i < n; i++) if (p[i] == c) return i; return npos; }
+    size_t rfind(wchar_t c) const { for (size_t i = n; i--;) if (p[i] == c) return i; return npos; }
+    friend bool operator==(Str a, Str b) { return a.n == b.n && !memcmp(a.p, b.p, a.n * sizeof(wchar_t)); }
+};
+
+// ------------------------------------------------------------------ geometry
+struct Vec2 { float x = 0, y = 0; };
+
+// Layout is "rect cut": carve pieces off a rectangle until nothing is left.
+struct Rect {
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    float W() const { return x1 - x0; }
+    float H() const { return y1 - y0; }
+    bool Contains(Vec2 p) const { return p.x >= x0 && p.x < x1 && p.y >= y0 && p.y < y1; }
+    Rect CutLeft(float a) { Rect r{x0, y0, x0 + a, y1}; x0 += a; return r; }
+    Rect CutRight(float a) { Rect r{x1 - a, y0, x1, y1}; x1 -= a; return r; }
+    Rect CutTop(float a) { Rect r{x0, y0, x1, y0 + a}; y0 += a; return r; }
+    Rect CutBottom(float a) { Rect r{x0, y1 - a, x1, y1}; y1 -= a; return r; }
+    Rect Inset(float a) const { return {x0 + a, y0 + a, x1 - a, y1 - a}; }
+    Rect Inset(float x, float y) const { return {x0 + x, y0 + y, x1 - x, y1 - y}; }
+    Rect Offset(float x, float y) const { return {x0 + x, y0 + y, x1 + x, y1 + y}; }
+    Rect Center(float w, float h) const {
+        float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
+        return {cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f};
+    }
+    Rect Intersect(Rect b) const {
+        Rect r{x0 > b.x0 ? x0 : b.x0, y0 > b.y0 ? y0 : b.y0, x1 < b.x1 ? x1 : b.x1, y1 < b.y1 ? y1 : b.y1};
+        if (r.x1 < r.x0) r.x1 = r.x0;
+        if (r.y1 < r.y0) r.y1 = r.y0;
+        return r;
+    }
+};
+
+struct Color { u8 r = 0, g = 0, b = 0, a = 0; };
+constexpr Color Rgb(u32 hex, float a = 1) { return {u8(hex >> 16), u8(hex >> 8), u8(hex), u8(a * 255 + 0.5f)}; }
+constexpr Color Fade(Color c, float a) { c.a = u8(c.a * a + 0.5f); return c; }
+constexpr Color Mix(Color a, Color b, float t) {
+    auto m = [t](u8 x, u8 y) { return u8(x + (y - x) * t + 0.5f); };
+    return {m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), m(a.a, b.a)};
+}
+
+// --------------------------------------------------------------------- style
+enum class Font : u8 { Text, Semibold, Mono, Icons, Count };
+enum class Align : u8 { Left, Center, Right };
+struct TextStyle { Font font = Font::Text; float size = 12.5f; };
+
+enum class ThemeMode : u8 { System, Light, Dark, Midnight, Ember, Count };
+struct Theme {
+    bool dark;
+    Color window, side, panel, raised;  // title bar, side panels, content, popups
+    Color border;
+    Color hover, press;
+    Color text, muted, faint;
+    Color accent, on_accent, selection;
+    Color danger, shadow;
+};
+
+// Glyphs from Segoe Fluent Icons / Segoe MDL2 Assets.
+namespace icon {
+constexpr wchar_t Add = 0xE710, Close = 0xE8BB, Minimize = 0xE921, Maximize = 0xE922, Restore = 0xE923;
+constexpr wchar_t Back = 0xE72B, Forward = 0xE72A, Up = 0xE74A, Refresh = 0xE72C, Search = 0xE721;
+constexpr wchar_t ChevronRight = 0xE76C, ChevronDown = 0xE70D, ChevronUp = 0xE70E, Check = 0xE73E;
+constexpr wchar_t Copy = 0xE8C8, OpenNew = 0xE8A7, Home = 0xE80F, Desktop = 0xE7F4, Download = 0xE896;
+constexpr wchar_t Folder = 0xE8D5, Document = 0xE8A5, Page = 0xE7C3, Photo = 0xE8B9, Music = 0xE8D6;
+constexpr wchar_t Video = 0xE714, Code = 0xE943, Zip = 0xF012, Settings = 0xE713, Drive = 0xEDA2;
+constexpr wchar_t App = 0xECAA, List = 0xEA37, Palette = 0xE790, Speed = 0xEC4A, Lock = 0xE72E;
+constexpr wchar_t Star = 0xE734, StarFill = 0xE735, More = 0xE712, Rename = 0xE8AC, Delete = 0xE74D, Cut = 0xE8C6;
+constexpr wchar_t Paste = 0xE77F, Grid = 0xF0E2, Filter = 0xE71C, Info = 0xE946, Terminal = 0xE756, Eye = 0xE7B3;
+constexpr wchar_t NewFolder = 0xE8F4, Sidebar = 0xE90C, SplitRight = 0xE90D, SplitDown = 0xE90E, History = 0xE81C;
+constexpr wchar_t Layers = 0xE81E, ZoomIn = 0xE8A3, ZoomOut = 0xE71F, Bolt = 0xE945, FontSize = 0xE8E9, Undo = 0xE7A7;
+}
+
+// -------------------------------------------------------------------- widgets
+struct Signal {
+    bool hot, held, pressed, released, clicked, double_clicked, right_clicked, middle_clicked, focused;
+};
+
+struct Scroll { double pos = 0, target = 0; float grab = 0; };
+
+// Caller-owned, fixed-capacity, null-terminated text.
+struct TextBuf {
+    wchar_t* data;
+    int cap;
+    int len = 0;
+    Str View() const { return {data, (size_t)len}; }
+    void Set(Str s) {
+        len = (int)s.size() < cap - 1 ? (int)s.size() : cap - 1;
+        memmove(data, s.data(), len * sizeof(wchar_t));
+        data[len] = 0;
+    }
+};
+
+struct TabItem { u32 id; Str title; wchar_t icon; u64 image = 0; };
+struct TabEvent {
+    // Drag repeats while a tab is held outside its bar, then Drop fires once: dock it wherever the mouse is.
+    enum Kind { None, Select, Close, New, Move, Drag, Drop } kind = None;
+    int index = -1, to = -1;
+};
+
+// Shortcuts are drawn as key caps; separate alternatives with '|'.
+struct MenuItem { wchar_t icon; Str text; Str shortcut; bool separator = false; bool disabled = false; };
+
+struct PaletteItem { wchar_t icon; u64 image; Str text, detail, shortcut; u64 marks; };
+struct PaletteState {
+    wchar_t text[512];
+    TextBuf query;
+    Scroll scroll;
+    int sel;
+    bool changed;       // the query was edited this frame: rebuild the items
+    bool complete;      // Tab was pressed
+};
+
+enum class Img : u8 { Missing, Pending, Ready, Failed };
+
+struct Column { Str title; float width; float min_width; Align align = Align::Left; };
+
+enum class ButtonKind : u8 { Normal, Primary, Ghost };
+enum Mods : u32 { ModNone = 0, ModCtrl = 1, ModShift = 2, ModAlt = 4 };
+enum class Cursor : u8 { Arrow, Text, SizeWE, SizeNS, Hand };
+
+struct Stats {
+    float cpu_ms = 0;       // building the UI and submitting it to the GPU, excluding vsync wait
+    float startup_ms = 0;   // process creation to first presented frame
+    int quads = 0, draw_calls = 0;
+    u32 frames = 0;
+};
+
+struct UiState;
+
+struct Ui {
+    Rect window;
+    float scale = 1, dt = 0;
+    double time = 0;
+    Vec2 mouse;
+    Theme theme;
+    Stats stats;
+    HWND__* hwnd = nullptr;
+
+    // Ids: hash a string or number into the current id scope.
+    Id MakeId(Str s) const;
+    Id MakeId(u64 n) const;
+    void PushId(u64 n);
+    void PopId();
+
+    // Drawing
+    void Fill(Rect r, Color c, float radius = 0);
+    void Gradient(Rect r, Color top, Color bottom, float radius = 0);
+    void Box(Rect r, Color fill, Color border, float radius = 0);
+    void Shadow(Rect r, float radius, float blur, Color c);
+    void Text(Rect r, Str s, TextStyle st, Color c, Align al = Align::Left);
+    void TextMarked(Rect r, Str s, TextStyle st, Color c, u64 marks, Color mark);  // bit i highlights character i
+    void Icon(Rect r, wchar_t glyph, float size, Color c);
+    float KeyCaps(Rect r, Str shortcut);        // right-aligned key caps; returns the width used
+    float TextWidth(Str s, TextStyle st = {});
+    void PushClip(Rect r);
+    void PopClip();
+    void BeginOverlay();                        // draw above everything, e.g. drag previews
+    void EndOverlay();
+
+    // Images live in a GPU cache owned by the library, addressed by any 64-bit key.
+    // Missing is returned once per key: load it on a worker, then call SetImage on the UI thread.
+    Img Image(Rect r, u64 key, float radius = 0, float alpha = 1);     // centred, shrunk to fit, never enlarged
+    void SetImage(u64 key, const u32* premultiplied_bgra, int w, int h); // up to 512x512; null marks a failure
+    void DropImage(u64 key);                    // forget it, so Image reports Missing again
+
+    // Input
+    bool Key(int vk, u32 mods = ModNone);       // consumes a key press
+    bool MouseButton(int button);               // consumes a press: 3 = back, 4 = forward
+    u32 ModsDown() const;
+    bool Typing() const;                        // a text field has keyboard focus
+    Str Typed() const;                          // characters typed this frame that no field has taken
+    bool Pressed(Rect r) const;                 // any button went down here; does not consume it
+    float Wheel(Rect r);                        // consumes wheel movement over r
+    bool Moved() const;                         // the mouse moved since the last frame
+    Vec2 DragStart() const;                     // where the left button last went down on a widget
+    void Focus(Id id, int sel_from = 0, int sel_to = -1);
+    bool IsFocused(Id id) const;
+    void SetCursor(Cursor c);
+    Signal Interact(Id id, Rect r, bool focusable = false);
+
+    // Animation. Returns a value easing towards target, and keeps frames coming until it settles.
+    float Animate(Id id, float target, float speed = 18, float initial = -1e9f);
+    void Redraw();                              // request another frame
+    void WakeIn(double seconds);
+
+    // Widgets
+    bool Button(Rect r, Str label, ButtonKind kind = ButtonKind::Normal, wchar_t glyph = 0);
+    bool IconButton(Rect r, wchar_t glyph, Str tooltip, bool enabled = true, float size = 14);
+    bool Checkbox(Rect r, Str label, bool& v);
+    bool Toggle(Rect r, Str label, bool& v);
+    bool Slider(Rect r, Id id, float& v, float lo, float hi);
+    bool Segmented(Rect r, Id id, const Str* items, int count, int& selected);
+    void Progress(Rect r, float t, Color c);
+    bool TextField(Rect r, Id id, TextBuf& buf, Str placeholder, wchar_t glyph = 0, bool flat = false);
+    bool Splitter(Rect handle, Id id, float& value, float lo, float hi, bool vertical = false);
+    bool Section(Rect r, Str title, wchar_t glyph, bool& open);     // collapsible heading
+    void Toast(Str text, wchar_t glyph = 0);
+    void Tooltip(const Signal& s, Id id, Str text);
+
+    // Tabs: draggable to reorder or out of the bar, middle-click to close, animated.
+    TabEvent TabBar(Rect r, const TabItem* tabs, int count, int active, bool focused = true);
+
+    // Scrolling region. Only lay out rows between scroll.pos and scroll.pos + view height.
+    void BeginScroll(Rect view, Id id, double content_h, Scroll& s);
+    void EndScroll(Rect view, Id id, double content_h, Scroll& s);
+    void ScrollTo(Scroll& s, double top, double bottom, float view_h);
+
+    // Resizable, sortable header. The first column fills the leftover width. Returns the clicked column or -1.
+    int TableHeader(Rect r, Id id, Column* cols, int count, int sort_col, bool ascending);
+
+    // Popups. While one is open, content underneath gets no mouse or keyboard input.
+    void OpenMenu(Id id, Vec2 at);
+    int Menu(Id id, const MenuItem* items, int count);  // type to search; returns the chosen index or -1
+    void OpenPalette(Id id, PaletteState& p, Str query = {});
+    int Palette(Id id, PaletteState& p, Str placeholder, const PaletteItem* items, int count);
+    // Modal prompt. Enter confirms, Esc cancels. Pass a field to ask for text. Returns 1 confirmed, 0 cancelled, -1 otherwise.
+    void OpenDialog(Id id, TextBuf* field = nullptr, int sel_to = -1);
+    int Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field = nullptr, bool danger = false);
+    bool IsOpen(Id id) const;
+    void ClosePopup();
+
+    // Custom title bar
+    void CaptionArea(Rect r);                   // empty space here drags the window
+    void CaptionButtons(Rect& bar);             // cuts minimize / maximize / close off the right
+
+    void SetTheme(ThemeMode mode);
+    ThemeMode GetTheme() const;
+    void SetAccent(Color c);                    // alpha 0 = the theme's own accent
+    Color SystemAccent() const;
+    void SetZoom(float z);                      // scales the whole interface; applies next frame
+    float GetZoom() const;
+    bool animations = true;
+    void SetClipboard(Str s);
+    void Quit();
+
+    UiState* st = nullptr;
+};
+
+struct AppDesc {
+    const wchar_t* title = L"flint";
+    int width = 1180, height = 760;
+    bool mica = false;                              // let the wallpaper tint the title bar (Windows 11)
+    void (*frame)(Ui& ui) = nullptr;
+    void (*on_post)(Ui& ui, void* msg) = nullptr;   // receives Post() messages on the UI thread
+};
+
+// Subsequence match that favours word starts and runs. Returns -1 for no match; higher is better.
+int FuzzyMatch(Str text, Str query, u64* marks = nullptr);
+wchar_t FoldCase(wchar_t c);
+
+int Run(const AppDesc& desc);
+bool Post(void* msg);   // thread-safe; false if the window is gone (caller keeps ownership)
+
+} // namespace fl
