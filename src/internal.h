@@ -181,6 +181,7 @@ struct UiState {
     Color accent;                   // alpha 0 = from the theme
     float dpi_scale = 1, zoom = 1;
     bool window_active = true;
+    bool dropping = false;          // files are being dragged over the window
 };
 
 void UiBegin(Ui& ui);
@@ -189,6 +190,7 @@ void ApplyTheme(Ui& ui);
 Rect CurrentClip(Ui& ui);
 bool LayerBlocked(Ui& ui);
 void DrawToast(Ui& ui);
+void DrawFrame();                               // right now, unless one is being drawn
 Quad* Emit(Ui& ui, Rect r, float grow);
 
 } // namespace fl

@@ -185,7 +185,7 @@ void Ui::OpenPalette(Id id, PaletteState& p, Str query) {
     p.scroll = {};
     p.sel = 0;
     p.changed = true;
-    p.complete = false;
+    p.complete = p.stay = false;
     OpenMenu(id, {});
     Focus(id ^ 0x5EA, (int)query.size(), -1);
 }
@@ -241,7 +241,7 @@ int Ui::Palette(Id id, PaletteState& p, Str placeholder, const PaletteItem* item
         if (c.W() > 30) Text(c, m.detail, {Font::Text, 11.5f}, theme.faint, Align::Right);
     }
     EndScroll(view, id ^ 0x5C0, content, p.scroll);
-    pop.Finish(r, chosen >= 0);
+    pop.Finish(r, chosen >= 0 && !p.stay);
     return chosen;
 }
 

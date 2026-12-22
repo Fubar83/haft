@@ -58,6 +58,20 @@ static void DoFrame() {
     s_in_frame = false;
 }
 
+void DrawFrame() { DoFrame(); }
+
+static Arr<void (*)(Ui&)> s_later;
+void Ui::Later(void (*fn)(Ui&)) { s_later.Push(fn); Redraw(); }
+static void RunLater() {
+    while (s_later.n) {
+        auto fn = s_later[0];
+        s_later.Remove(0);
+        SetTimer(s_hwnd, 1, 15, nullptr);           // it may run its own message loop; keep drawing meanwhile
+        fn(s_ui);
+        if (s_hwnd) KillTimer(s_hwnd, 1);
+    }
+}
+
 void Ui::SetTheme(ThemeMode m) {
     st->mode = m;
     ApplyTheme(*this);
@@ -373,6 +387,7 @@ int Run(const AppDesc& desc) {
             GfxWait();                      // wait first, then read input, so frames use the freshest events
             if (!Pump()) break;
             DoFrame();
+            RunLater();
         } else {
             double left = s_state.wake_at - Now();
             DWORD ms = IsIconic(s_hwnd) || left > 1e6 ? INFINITE : (DWORD)Max(1.0, left * 1000);

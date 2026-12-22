@@ -306,7 +306,7 @@ void UiBegin(Ui& ui) {
 
 static void DrawTooltip(Ui& ui) {
     UiState& s = *ui.st;
-    if (!s.tip_len || s.active || s.menu) return;
+    if (!s.tip_len || s.active || s.menu || s.dropping) return;
     double wait = s.hot_since + 0.45 - ui.time;
     if (wait > 0) { ui.WakeIn(wait); return; }
     s.layer = 2;

@@ -8,6 +8,8 @@
 
 struct HWND__;
 
+struct _ITEMIDLIST;
+
 namespace fl {
 
 using u8 = uint8_t;
@@ -183,6 +185,7 @@ struct PaletteState {
     int sel;
     bool changed;       // the query was edited this frame: rebuild the items
     bool complete;      // Tab was pressed
+    bool stay;          // set to keep it open after choosing; cleared when it opens
 };
 
 enum class Img : u8 { Missing, Pending, Ready, Failed };
@@ -201,6 +204,23 @@ struct Stats {
 };
 
 struct UiState;
+
+// Files dragged over the window, from any program. While over is set, say each frame what dropping at ui.mouse would do.
+enum class Effect : u8 { None, Copy, Move };
+struct FileDrop {
+    bool over;
+    bool dropped;               // true for one frame, together with over
+    bool own;                   // DragFiles is running
+    bool right;                 // dragged with the right button
+    bool copy_ok, move_ok;      // what the source allows
+    Effect preferred;           // what it suggests, or None
+    u32 mods;
+    const wchar_t* paths;       // null-separated, ending with an empty string
+    int count;                  // 0: content that is no file yet, such as a mail attachment. Pass it to DropInto
+    Effect effect;              // yours to set
+    wchar_t folder[1024];       // yours to set, for the text beside the pointer
+};
+int PathsToIds(const wchar_t* paths, Arr<_ITEMIDLIST*>& ids);     // shell ids, freed with ILFree; returns how many folders they span
 
 struct Ui {
     Rect window;
@@ -307,6 +327,15 @@ struct Ui {
     bool animations = true;
     void SetClipboard(Str s);
     void Quit();
+    void Later(void (*fn)(Ui& ui));             // runs after this frame. The place for anything with its own message loop
+
+    // Drag and drop with other programs
+    FileDrop& Drop();
+    void DragFiles(Arr<wchar_t> paths);         // null-separated; call while the left button is down. Takes over paths
+    void DropInto(const wchar_t* folder);       // in the frame that has dropped set: lets Windows put the content there
+    // Copying in the background after a drop? Take a token in that frame, and hand it back when the files are no longer needed.
+    void* TakeDrop();
+    void DropDone(void* token, bool ok);
 
     UiState* st = nullptr;
 };

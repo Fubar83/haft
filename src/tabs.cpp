@@ -41,6 +41,10 @@ TabEvent Ui::TabBar(Rect r, const TabItem* tabs, int count, int active_tab, bool
             Signal close{};
             if (show_close) close = Interact(id ^ 8, cb);       // first, so it wins over the tab itself
             Signal s = Interact(id, t);
+            if (st->dropping && s.hot && !sel) {                // resting on a tab with files in hand opens it
+                double wait = st->hot_prev == id ? st->hot_since + 0.6 - time : 0.6;
+                if (wait <= 0) ev = {TabEvent::Select, i}; else WakeIn(wait);
+            }
             if (s.pressed) { st->grab = mouse.x - x; if (!sel) ev = {TabEvent::Select, i}; }
             if (close.clicked || s.middle_clicked) ev = {TabEvent::Close, i};
             if (outside) ev = {s.released ? TabEvent::Drop : TabEvent::Drag, i};
