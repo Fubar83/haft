@@ -288,8 +288,8 @@ int Ui::Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field, bool d
         if (Button(row.CutRight(Max(TextWidth(more[i], {Font::Semibold, 12.5f}) + 34, 90.0f)), more[i])) other = i + 2;
     }
     // A question may turn up by itself while the user is typing, so keys only count after a moment.
-    bool ready = !more_n || time - st->menu_time > 0.6;
-    if (more_n && ready) for (int k = 0; k < st->in.chars.n; k++) {
+    bool ready = field || !more_n || time - st->menu_time > 0.6;
+    if (more_n && !field && ready) for (int k = 0; k < st->in.chars.n; k++) {
         wchar_t c = st->in.chars[k];
         c = FoldCase(c);
         for (int i = 0; i < more_n; i++) if (c == FoldCase(more[i][0])) other = i + 2;
