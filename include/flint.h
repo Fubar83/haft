@@ -143,7 +143,7 @@ constexpr wchar_t Copy = 0xE8C8, OpenNew = 0xE8A7, Home = 0xE80F, Desktop = 0xE7
 constexpr wchar_t Folder = 0xE8D5, Document = 0xE8A5, Page = 0xE7C3, Photo = 0xE8B9, Music = 0xE8D6;
 constexpr wchar_t Video = 0xE714, Code = 0xE943, Zip = 0xF012, Settings = 0xE713, Drive = 0xEDA2;
 constexpr wchar_t App = 0xECAA, List = 0xEA37, Palette = 0xE790, Speed = 0xEC4A, Lock = 0xE72E;
-constexpr wchar_t Star = 0xE734, StarFill = 0xE735, More = 0xE712, Rename = 0xE8AC, Delete = 0xE74D, Cut = 0xE8C6;
+constexpr wchar_t Star = 0xE734, StarFill = 0xE735, More = 0xE712, Rename = 0xE8AC, Eject = 0xF847, Delete = 0xE74D, Cut = 0xE8C6;
 constexpr wchar_t Paste = 0xE77F, Grid = 0xF0E2, Filter = 0xE71C, Info = 0xE946, Terminal = 0xE756, Eye = 0xE7B3;
 constexpr wchar_t NewFolder = 0xE8F4, Sidebar = 0xE90C, SplitRight = 0xE90D, SplitDown = 0xE90E, History = 0xE81C;
 constexpr wchar_t Layers = 0xE81E, ZoomIn = 0xE8A3, ZoomOut = 0xE71F, Bolt = 0xE945, FontSize = 0xE8E9, Undo = 0xE7A7;
@@ -351,6 +351,8 @@ struct AppDesc {
     bool mica = false;                              // let the wallpaper tint the title bar (Windows 11)
     void (*frame)(Ui& ui) = nullptr;
     void (*on_post)(Ui& ui, void* msg) = nullptr;   // receives Post() messages on the UI thread
+    void (*on_drives)(Ui& ui) = nullptr;            // a drive was plugged in or taken out
+    void (*on_activate)(Ui& ui) = nullptr;          // the user came back to the window
 };
 
 // Subsequence match that favours word starts and runs. Returns -1 for no match; higher is better.

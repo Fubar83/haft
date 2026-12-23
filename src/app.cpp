@@ -184,7 +184,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ACTIVATE:
         s_state.window_active = LOWORD(wp) != WA_INACTIVE;
         if (!s_state.window_active) s_state.menu = 0;
+        else if (s_ready && s_app.on_activate) s_app.on_activate(s_ui);
         s_ui.Redraw();
+        break;
+    case WM_DEVICECHANGE:
+        if ((wp == 0x8000 /*DBT_DEVICEARRIVAL*/ || wp == 0x8004 /*DBT_DEVICEREMOVECOMPLETE*/) && s_ready && s_app.on_drives) { s_app.on_drives(s_ui); s_ui.Redraw(); }
         break;
     case WM_SETTINGCHANGE:
     case WM_DWMCOLORIZATIONCOLORCHANGED:
