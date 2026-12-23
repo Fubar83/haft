@@ -30,6 +30,8 @@ template <class T> struct Arr {
     const T& operator[](int i) const { return data[i]; }
     T* begin() { return data; }
     T* end() { return data + n; }
+    const T* begin() const { return data; }
+    const T* end() const { return data + n; }
     void Reserve(int want) {
         if (want <= cap) return;
         int c = cap ? cap : 16;
@@ -309,9 +311,12 @@ struct Ui {
     void OpenPalette(Id id, PaletteState& p, Str query = {});
     int Palette(Id id, PaletteState& p, Str placeholder, const PaletteItem* items, int count);
     // Modal prompt. Enter confirms, Esc cancels. Pass a field to ask for text. Returns 1 confirmed, 0 cancelled, -1 otherwise.
+    // More answers get a button each and return 2, 3 and so on; the first letter of any button works as well.
     void OpenDialog(Id id, TextBuf* field = nullptr, int sel_to = -1);
-    int Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field = nullptr, bool danger = false);
+    int Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field = nullptr, bool danger = false,
+               const Str* more = nullptr, int more_n = 0, Str cancel = {});
     bool IsOpen(Id id) const;
+    bool AnyOpen() const;
     void ClosePopup();
 
     // Custom title bar

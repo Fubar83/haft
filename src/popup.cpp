@@ -53,6 +53,7 @@ int FuzzyMatch(Str t, Str q, u64* out) {
 
 // -------------------------------------------------------------- popup basics
 bool Ui::IsOpen(Id id) const { return st->menu == id; }
+bool Ui::AnyOpen() const { return st->menu != 0; }
 void Ui::ClosePopup() { st->menu = 0; st->focus = 0; Redraw(); }
 
 void Ui::OpenMenu(Id id, Vec2 at) {
@@ -252,7 +253,7 @@ void Ui::OpenDialog(Id id, TextBuf* field, int sel_to) {
     else st->focus = 0;
 }
 
-int Ui::Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field, bool danger) {
+int Ui::Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field, bool danger, const Str* more, int more_n, Str no) {
     if (st->menu != id) return -1;
     PopupScope pop(*this);
     float w = Min(500.0f, window.W() - 32), h = 104 + (field ? 40.0f : 0.0f);
@@ -277,12 +278,27 @@ int Ui::Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field, bool d
         theme.on_accent = on;
     } else ok = Button(row.CutRight(Max(bw, 90.0f)), confirm, ButtonKind::Primary);
     row.CutRight(8);
-    cancel = Button(row.CutRight(90), L"Cancel");
-    Text(row, L"Enter to confirm, Esc to cancel", {Font::Text, 11.5f}, theme.faint);
+    if (no.empty()) no = L"Cancel";
+    cancel = Button(row.CutRight(90), no);
+    int other = 0;
+    for (int i = 0; i < more_n; i++) {
+        row.CutRight(8);
+        if (Button(row.CutRight(Max(TextWidth(more[i], {Font::Semibold, 12.5f}) + 34, 90.0f)), more[i])) other = i + 2;
+    }
+    // A question may turn up by itself while the user is typing, so keys only count after a moment.
+    bool ready = !more_n || time - st->menu_time > 0.6;
+    if (more_n && ready) for (int k = 0; k < st->in.chars.n; k++) {
+        wchar_t c = st->in.chars[k];
+        c = FoldCase(c);
+        for (int i = 0; i < more_n; i++) if (c == FoldCase(more[i][0])) other = i + 2;
+        if (c == FoldCase(confirm[0])) ok = true;
+        if (c == FoldCase(no[0])) cancel = true;
+    }
+    if (!more_n) Text(row, L"Enter to confirm, Esc to cancel", {Font::Text, 11.5f}, theme.faint);
     PopId();
-    if (Key(VK_RETURN)) ok = true;
-    if (pop.Finish(r, ok || cancel)) cancel = true;
-    return ok ? 1 : cancel ? 0 : -1;
+    if (Key(VK_RETURN) && ready) ok = true;
+    if (pop.Finish(r, ok || cancel || other)) cancel = true;
+    return other ? other : ok ? 1 : cancel ? 0 : -1;
 }
 
 // --------------------------------------------------------------------- toast
