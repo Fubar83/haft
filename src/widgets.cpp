@@ -289,6 +289,7 @@ void Ui::SetClipboard(Str s) {
 }
 
 static void PushUndo(UiState& s, const TextBuf& b, bool typing) {
+    if (b.secret) return;
     if (typing && s.undo_typing && s.undo_at == s.undo.n) return;   // one step per run of typing
     s.undo_typing = typing;
     while (s.undo.n > s.undo_at) free(s.undo[--s.undo.n].text);
@@ -338,6 +339,10 @@ bool Ui::TextField(Rect r, Id id, TextBuf& b, Str placeholder, wchar_t glyph, bo
     bool focus = s.focus == id, changed = false;
     if (sig.hot || sig.held) SetCursor(Cursor::Text);
 
+    // What it looks like, which for a password says no more than how long it is.
+    wchar_t dots[256];
+    if (b.secret) for (int i = 0; i < Min(b.len, 256); i++) dots[i] = L'\u25CF';
+    auto look = [&](int n) { return b.secret ? Str{dots, (size_t)Min(n, 256)} : Str{b.data, (size_t)n}; };
     Rect in = r.Inset(10, 0);
     Rect ic{};
     if (glyph) { ic = in.CutLeft(14); in.CutLeft(8); }
@@ -366,9 +371,9 @@ bool Ui::TextField(Rect r, Id id, TextBuf& b, Str placeholder, wchar_t glyph, bo
             float px = mouse.x - in.x0 + s.edit_scroll, x = 0;
             int at = b.len;
             FontInst* f = GetFont(ts.font, ts.size * scale);
-            for (size_t i = 0; i < (size_t)b.len;) {
+            for (size_t i = 0; i < look(b.len).size();) {
                 int start = (int)i;
-                float adv = GetChar(f, NextCp(b.View(), i)).advance / scale;
+                float adv = GetChar(f, NextCp(look(b.len), i)).advance / scale;
                 if (px < x + adv * 0.5f) { at = start; break; }
                 x += adv;
             }
@@ -411,7 +416,7 @@ bool Ui::TextField(Rect r, Id id, TextBuf& b, Str placeholder, wchar_t glyph, bo
             case 'A': if (ctrl) { s.anchor = 0; s.caret = b.len; } else used = false; break;
             case 'C': case 'X':
                 if (!ctrl) { used = false; break; }
-                if (s.caret != s.anchor) {
+                if (s.caret != s.anchor && !b.secret) {
                     int a = Min(s.caret, s.anchor), z = Max(s.caret, s.anchor);
                     SetClipboard(b.View().substr(a, z - a));
                     if (k.vk == 'X') changed |= ReplaceSel(s, b, {}, false);
@@ -465,14 +470,14 @@ bool Ui::TextField(Rect r, Id id, TextBuf& b, Str placeholder, wchar_t glyph, bo
     if (!b.len) Text(in, placeholder, ts, theme.faint);
     float scroll = 0;
     if (focus) {
-        float cx = TextWidth(b.View().substr(0, s.caret), ts), full = TextWidth(b.View(), ts);
+        float cx = TextWidth(look(s.caret), ts), full = TextWidth(look(b.len), ts);
         if (cx - s.edit_scroll > in.W() - 2) s.edit_scroll = cx - in.W() + 2;
         if (cx < s.edit_scroll) s.edit_scroll = cx;
         s.edit_scroll = Clamp(s.edit_scroll, 0.0f, Max(0.0f, full - in.W() + 2));
         scroll = s.edit_scroll;
         float cy = (r.y0 + r.y1) * 0.5f;
         if (s.caret != s.anchor) {
-            float ax = TextWidth(b.View().substr(0, s.anchor), ts);
+            float ax = TextWidth(look(s.anchor), ts);
             Fill({in.x0 + Min(ax, cx) - scroll, cy - 9, in.x0 + Max(ax, cx) - scroll, cy + 9}, Fade(theme.accent, 0.35f), 3);
         }
         UINT blink = GetCaretBlinkTime();
@@ -482,9 +487,9 @@ bool Ui::TextField(Rect r, Id id, TextBuf& b, Str placeholder, wchar_t glyph, bo
         if (blink != INFINITE && s.window_active) WakeIn((1 - (phase - floor(phase))) * blink / 1000.0 + 0.001);
         s.ime_pos = {in.x0 + cx - scroll, cy - 8};
     }
-    float tw = b.len ? TextWidth(b.View(), ts) + 1 : 0;
+    float tw = b.len ? TextWidth(look(b.len), ts) + 1 : 0;
     // Scroll the text when editing; ellipsize it when not.
-    Text(focus ? Rect{in.x0 - scroll, in.y0, in.x0 - scroll + tw, in.y1} : in, b.View(), ts, theme.text);
+    Text(focus ? Rect{in.x0 - scroll, in.y0, in.x0 - scroll + tw, in.y1} : in, look(b.len), ts, theme.text);
     PopClip();
     return changed;
 }

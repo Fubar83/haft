@@ -161,6 +161,7 @@ struct TextBuf {
     wchar_t* data;
     int cap;
     int len = 0;
+    bool secret = false;            // shown as dots, and never copied to the clipboard
     Str View() const { return {data, (size_t)len}; }
     void Set(Str s) {
         len = (int)s.size() < cap - 1 ? (int)s.size() : cap - 1;
@@ -337,6 +338,9 @@ struct Ui {
     // Drag and drop with other programs
     FileDrop& Drop();
     void DragFiles(Arr<wchar_t> paths);         // null-separated; call while the left button is down. Takes over paths
+    // The same for what is no file yet. Over this window Drop() gives the paths as they are. When it goes to another
+    // program, fetch makes the files and puts the paths of those in; false calls it off. They can only be copied.
+    void DragFiles(Arr<wchar_t> paths, bool (*fetch)(Ui& ui, Arr<wchar_t>& paths));
     void DropInto(const wchar_t* folder);       // in the frame that has dropped set: lets Windows put the content there
     // Copying in the background after a drop? Take a token in that frame, and hand it back when the files are no longer needed.
     void* TakeDrop();
@@ -353,6 +357,7 @@ struct AppDesc {
     void (*on_post)(Ui& ui, void* msg) = nullptr;   // receives Post() messages on the UI thread
     void (*on_drives)(Ui& ui) = nullptr;            // a drive was plugged in or taken out
     void (*on_activate)(Ui& ui) = nullptr;          // the user came back to the window
+    void (*on_render)(Ui& ui, u32 format) = nullptr;    // another program wants what was put on the clipboard as null
 };
 
 // Subsequence match that favours word starts and runs. Returns -1 for no match; higher is better.

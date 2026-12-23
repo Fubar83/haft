@@ -4,12 +4,14 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl_core.h>
+#include <new>
 
 namespace haft {
 
 static FileDrop s_drop;
 static Arr<wchar_t> s_paths;            // what s_drop.paths points to
 static Arr<wchar_t> s_out;              // what DragFiles was given
+static bool (*s_fetch)(Ui&, Arr<wchar_t>&);     // makes files of it, if it is none yet
 static wchar_t s_into[1024];            // where DropInto wants the content
 static wchar_t s_said[1024];            // the folder the drag image names
 static Effect s_said_effect;
@@ -47,6 +49,12 @@ static void SetBlock(IDataObject* d, CLIPFORMAT cf, const void* data, size_t siz
 static void ReadPaths(IDataObject* d) {
     s_paths.Clear();
     s_drop.count = 0;
+    if (s_drop.own && s_fetch) {
+        memcpy(s_paths.Grow(s_out.n), s_out.data, s_out.n * sizeof(wchar_t));
+        for (const wchar_t* p = s_paths.data; *p; p += wcslen(p) + 1) s_drop.count++;
+        s_drop.paths = s_paths.data;
+        return;
+    }
     FORMATETC f{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
     STGMEDIUM m{};
     if (d->GetData(&f, &m) == S_OK) {
@@ -291,17 +299,96 @@ int PathsToIds(const wchar_t* paths, Arr<_ITEMIDLIST*>& ids) {
     return folders;
 }
 
-void Ui::DragFiles(Arr<wchar_t> paths) {
+// Files that are made when they are dropped. Until then other programs see where they will come from, which is enough for
+// them to say what they would do.
+struct LateFiles final : IDataObject {
+    LONG refs = 1;
+    IDataObject* rest;              // keeps what else belongs to a drag, such as its picture
+
+    explicit LateFiles(IDataObject* d) : rest(d) {}
+    static bool Files(const FORMATETC* f) { return f->cfFormat == CF_HDROP; }
+    STDMETHODIMP QueryInterface(REFIID r, void** p) override {
+        if (r == IID_IUnknown || r == IID_IDataObject) { *p = this; AddRef(); return S_OK; }
+        *p = nullptr;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&refs); }
+    STDMETHODIMP_(ULONG) Release() override {
+        LONG n = InterlockedDecrement(&refs);
+        if (!n) { rest->Release(); free(this); }
+        return n;
+    }
+    STDMETHODIMP GetData(FORMATETC* f, STGMEDIUM* m) override {
+        if (!Files(f)) return rest->GetData(f, m);
+        if (!(f->tymed & TYMED_HGLOBAL)) return DV_E_TYMED;
+        *m = {};
+        m->hGlobal = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPFILES) + s_out.n * sizeof(wchar_t));
+        if (!m->hGlobal) return E_OUTOFMEMORY;
+        m->tymed = TYMED_HGLOBAL;
+        DROPFILES* d = (DROPFILES*)GlobalLock(m->hGlobal);
+        d->pFiles = sizeof(DROPFILES);
+        d->fWide = TRUE;
+        memcpy(d + 1, s_out.data, s_out.n * sizeof(wchar_t));
+        GlobalUnlock(m->hGlobal);
+        return S_OK;
+    }
+    STDMETHODIMP GetDataHere(FORMATETC* f, STGMEDIUM* m) override { return rest->GetDataHere(f, m); }
+    STDMETHODIMP QueryGetData(FORMATETC* f) override { return Files(f) ? S_OK : rest->QueryGetData(f); }
+    STDMETHODIMP GetCanonicalFormatEtc(FORMATETC* f, FORMATETC* o) override { return rest->GetCanonicalFormatEtc(f, o); }
+    STDMETHODIMP SetData(FORMATETC* f, STGMEDIUM* m, BOOL own) override { return rest->SetData(f, m, own); }
+    STDMETHODIMP EnumFormatEtc(DWORD way, IEnumFORMATETC** e) override {
+        if (way != DATADIR_GET) return rest->EnumFormatEtc(way, e);
+        FORMATETC f{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        return SHCreateStdEnumFmtEtc(1, &f, e);
+    }
+    STDMETHODIMP DAdvise(FORMATETC*, DWORD, IAdviseSink*, DWORD*) override { return OLE_E_ADVISENOTSUPPORTED; }
+    STDMETHODIMP DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
+    STDMETHODIMP EnumDAdvise(IEnumSTATDATA**) override { return OLE_E_ADVISENOTSUPPORTED; }
+};
+struct LateSource final : IDropSource {
+    Ui* ui;
+    DWORD effect = 0;
+
+    explicit LateSource(Ui* u) : ui(u) {}
+    STDMETHODIMP QueryInterface(REFIID r, void** p) override {
+        if (r == IID_IUnknown || r == IID_IDropSource) { *p = this; return S_OK; }
+        *p = nullptr;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return 2; }        // outlives the drag
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP QueryContinueDrag(BOOL esc, DWORD keys) override {
+        if (esc || keys & MK_RBUTTON) return DRAGDROP_S_CANCEL;
+        if (keys & MK_LBUTTON) return S_OK;
+        POINT p;
+        GetCursorPos(&p);
+        if (!effect || GetAncestor(WindowFromPoint(p), GA_ROOT) == ui->hwnd) return DRAGDROP_S_DROP;
+        HCURSOR was = ::SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+        bool ok = s_fetch(*ui, s_out);
+        ::SetCursor(was);
+        return ok ? DRAGDROP_S_DROP : DRAGDROP_S_CANCEL;
+    }
+    STDMETHODIMP GiveFeedback(DWORD e) override { effect = e; return DRAGDROP_S_USEDEFAULTCURSORS; }
+};
+
+void Ui::DragFiles(Arr<wchar_t> paths) { DragFiles(paths, nullptr); }
+void Ui::DragFiles(Arr<wchar_t> paths, bool (*fetch)(Ui&, Arr<wchar_t>&)) {
     if (s_drop.own) { paths.Free(); return; }
     Drop();
     s_out.Free();
     s_out = paths;
+    s_fetch = fetch;
     s_drop.own = true;
     Later([](Ui& ui) {
         Arr<_ITEMIDLIST*> ids;
         IShellItemArray* items = nullptr;
         IDataObject* d = nullptr;
-        PathsToIds(s_out.data, ids);
+        if (s_fetch) {
+            IDataObject* rest = nullptr;
+            void* m = SUCCEEDED(SHCreateDataObject(nullptr, 0, nullptr, nullptr, IID_PPV_ARGS(&rest))) ? malloc(sizeof(LateFiles)) : nullptr;
+            if (m) d = ::new (m) LateFiles(rest);
+            else if (rest) rest->Release();
+        } else PathsToIds(s_out.data, ids);
         if (ids.n && SUCCEEDED(SHCreateShellItemArrayFromIDLists(ids.n, (PCIDLIST_ABSOLUTE*)ids.data, &items))) {
             items->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&d));
             items->Release();
@@ -315,7 +402,8 @@ void Ui::DragFiles(Arr<wchar_t> paths) {
         ReleaseCapture();
         if (d && (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000)) {
             DWORD effect = 0;
-            SHDoDragDrop(ui.hwnd, d, nullptr, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &effect);
+            LateSource late(&ui);
+            SHDoDragDrop(ui.hwnd, d, s_fetch ? &late : nullptr, s_fetch ? DROPEFFECT_COPY : DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &effect);
         }
         Release(d);
         s_drop.own = false;
