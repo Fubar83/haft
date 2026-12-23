@@ -1,7 +1,7 @@
 // Tab strip: animated, reorderable, and draggable out of the bar so apps can dock tabs elsewhere.
 #include "internal.h"
 
-namespace fl {
+namespace haft {
 
 TabEvent Ui::TabBar(Rect r, const TabItem* tabs, int count, int active_tab, bool focused) {
     TabEvent ev;
@@ -86,4 +86,4 @@ TabEvent Ui::TabBar(Rect r, const TabItem* tabs, int count, int active_tab, bool
     return ev;
 }
 
-} // namespace fl
+} // namespace haft

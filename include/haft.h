@@ -1,4 +1,4 @@
-// flint - a small, fast, immediate-mode UI library for Windows.
+// haft - a small, fast, immediate-mode UI library for Windows.
 // All coordinates are DIPs (1/96 inch); drawing snaps to physical pixels.
 #pragma once
 #include <stdint.h>
@@ -10,7 +10,7 @@ struct HWND__;
 
 struct _ITEMIDLIST;
 
-namespace fl {
+namespace haft {
 
 using u8 = uint8_t;
 using u16 = uint16_t;
@@ -346,7 +346,7 @@ struct Ui {
 };
 
 struct AppDesc {
-    const wchar_t* title = L"flint";
+    const wchar_t* title = L"haft";
     int width = 1180, height = 760;
     bool mica = false;                              // let the wallpaper tint the title bar (Windows 11)
     void (*frame)(Ui& ui) = nullptr;
@@ -362,4 +362,4 @@ wchar_t FoldCase(wchar_t c);
 int Run(const AppDesc& desc);
 bool Post(void* msg);   // thread-safe; false if the window is gone (caller keeps ownership)
 
-} // namespace fl
+} // namespace haft

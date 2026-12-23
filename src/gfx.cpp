@@ -6,7 +6,7 @@
 #include "ui_vs.h"
 #include "ui_ps.h"
 
-namespace fl {
+namespace haft {
 
 static struct {
     ID3D11Device* dev;
@@ -291,4 +291,4 @@ bool GfxPresent() {
     return true;
 }
 
-} // namespace fl
+} // namespace haft

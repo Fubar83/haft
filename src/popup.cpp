@@ -1,7 +1,7 @@
 // Searchable menus, command palette, dialogs, toasts, fuzzy matching. All keyboard first.
 #include "internal.h"
 
-namespace fl {
+namespace haft {
 
 // ------------------------------------------------------------ fuzzy matching
 wchar_t FoldCase(wchar_t c) {
@@ -332,4 +332,4 @@ void DrawToast(Ui& ui) {
     ui.EndOverlay();
 }
 
-} // namespace fl
+} // namespace haft

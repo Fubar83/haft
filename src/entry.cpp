@@ -8,12 +8,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int);
 using Init = void(__cdecl*)();
 #pragma section(".CRT$XCA", read)
 #pragma section(".CRT$XCZ", read)
-extern "C" __declspec(allocate(".CRT$XCA")) const Init flint_init_first = nullptr;
-extern "C" __declspec(allocate(".CRT$XCZ")) const Init flint_init_last = nullptr;
+extern "C" __declspec(allocate(".CRT$XCA")) const Init haft_init_first = nullptr;
+extern "C" __declspec(allocate(".CRT$XCZ")) const Init haft_init_last = nullptr;
 
-extern "C" void __cdecl flint_entry() {
+extern "C" void __cdecl haft_entry() {
     // The stock startup does this too: it makes %s mean a wide string in the wide printf functions.
     *__local_stdio_printf_options() |= _CRT_INTERNAL_PRINTF_LEGACY_WIDE_SPECIFIERS;
-    for (const Init* f = &flint_init_first; f < &flint_init_last; f++) if (*f) (*f)();
+    for (const Init* f = &haft_init_first; f < &haft_init_last; f++) if (*f) (*f)();
     ExitProcess(wWinMain(GetModuleHandleW(nullptr), nullptr, GetCommandLineW(), SW_SHOWDEFAULT));
 }

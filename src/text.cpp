@@ -4,7 +4,7 @@
 #include "internal.h"
 #include <dwrite_3.h>
 
-namespace fl {
+namespace haft {
 
 struct Face { IDWriteFontFace* face; IDWriteFont* font; float em; };
 
@@ -196,4 +196,4 @@ Glyph GetGlyph(FontInst* f, CharInfo c, int sub) {
     return *s_glyphs.Put(key, out);
 }
 
-} // namespace fl
+} // namespace haft

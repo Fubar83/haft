@@ -1,7 +1,7 @@
 // Core: ids, drawing primitives, interaction, focus, animation, frame begin/end.
 #include "internal.h"
 
-namespace fl {
+namespace haft {
 
 static u64 HashBytes(const void* p, size_t n, u64 h) {
     const u8* b = (const u8*)p;
@@ -362,4 +362,4 @@ void UiEnd(Ui& ui) {
     s.in.chars.Clear();
 }
 
-} // namespace fl
+} // namespace haft

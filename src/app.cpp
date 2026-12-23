@@ -4,7 +4,7 @@
 #include <dwmapi.h>
 #include <imm.h>
 
-namespace fl {
+namespace haft {
 
 static Ui s_ui;
 static UiState s_state;
@@ -344,7 +344,7 @@ int Run(const AppDesc& desc) {
     WNDCLASSEXW wc{sizeof wc};
     wc.lpfnWndProc = WndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"flint";
+    wc.lpszClassName = L"haft";
     wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
     if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
     RegisterClassExW(&wc);
@@ -401,4 +401,4 @@ int Run(const AppDesc& desc) {
     return 0;
 }
 
-} // namespace fl
+} // namespace haft

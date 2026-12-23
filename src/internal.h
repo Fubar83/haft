@@ -1,9 +1,9 @@
 #pragma once
-#include "flint.h"
+#include "haft.h"
 #include <windows.h>
 #include <math.h>
 
-namespace fl {
+namespace haft {
 
 template <class T> void Release(T*& p) { if (p) { p->Release(); p = nullptr; } }
 
@@ -193,4 +193,4 @@ void DrawToast(Ui& ui);
 void DrawFrame();                               // right now, unless one is being drawn
 Quad* Emit(Ui& ui, Rect r, float grow);
 
-} // namespace fl
+} // namespace haft

@@ -1,6 +1,6 @@
 #include "internal.h"
 
-namespace fl {
+namespace haft {
 
 static void FocusRing(Ui& ui, const Signal& s, Rect r, float radius) {
     if (s.focused) ui.Box(r.Inset(-2), {}, ui.theme.accent, radius + 2);
@@ -516,4 +516,4 @@ void Ui::CaptionButtons(Rect& bar) {
     PopId();
 }
 
-} // namespace fl
+} // namespace haft

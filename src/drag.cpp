@@ -5,7 +5,7 @@
 #include <shlobj.h>
 #include <shobjidl_core.h>
 
-namespace fl {
+namespace haft {
 
 static FileDrop s_drop;
 static Arr<wchar_t> s_paths;            // what s_drop.paths points to
@@ -324,4 +324,4 @@ void Ui::DragFiles(Arr<wchar_t> paths) {
     Redraw();
 }
 
-} // namespace fl
+} // namespace haft

@@ -2,7 +2,7 @@
 // and the page that has gone unseen for longest is recycled when space runs out.
 #include "internal.h"
 
-namespace fl {
+namespace haft {
 
 constexpr int kPage = 512, kMaxSize = 4096;
 struct Page { short x, y; int cell; u64 used; u32 frame; };
@@ -109,4 +109,4 @@ Img Ui::Image(Rect r, u64 key, float radius, float alpha) {
     return Img::Ready;
 }
 
-} // namespace fl
+} // namespace haft
