@@ -187,7 +187,9 @@ void Ui::OpenPalette(Id id, PaletteState& p, Str query) {
     p.sel = 0;
     p.changed = true;
     p.complete = p.stay = false;
+    double since = st->menu == id ? st->menu_time : time;       // one that is open already does not fade in again
     OpenMenu(id, {});
+    st->menu_time = since;
     Focus(id ^ 0x5EA, (int)query.size(), -1);
 }
 
