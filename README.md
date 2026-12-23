@@ -77,3 +77,7 @@ with `atexit` are not run. Global constructors are.
 - UI Automation (screen readers cannot see the controls)
 - Complex text shaping (Arabic, Indic scripts, ligatures) and colour emoji
 - Multi-line text editing, multiple windows
+
+## License
+
+[MIT](LICENSE)
