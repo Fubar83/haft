@@ -222,6 +222,7 @@ struct FileDrop {
     int count;                  // 0: content that is no file yet, such as a mail attachment. Pass it to DropInto
     Effect effect;              // yours to set
     wchar_t folder[1024];       // yours to set, for the text beside the pointer
+    bool open;                  // yours to set: folder is a program, which DropInto starts with the files
 };
 int PathsToIds(const wchar_t* paths, Arr<_ITEMIDLIST*>& ids);     // shell ids, freed with ILFree; returns how many folders they span
 

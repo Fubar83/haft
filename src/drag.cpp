@@ -72,7 +72,7 @@ static void ReadPaths(IDataObject* d) {
 
 // "Move to Documents", next to the dragged picture.
 static void Say(IDataObject* d, Effect e, const wchar_t* folder) {
-    if (e == s_said_effect && !wcscmp(folder, s_said)) return;
+    if (e == s_said_effect && !wcscmp(folder, s_said)) return;      // a folder and a program never share a path
     s_said_effect = e;
     wcsncpy_s(s_said, folder, _TRUNCATE);
     DROPDESCRIPTION t{DROPIMAGE_INVALID, L"", L""};
@@ -80,7 +80,7 @@ static void Say(IDataObject* d, Effect e, const wchar_t* folder) {
         const wchar_t* leaf = wcsrchr(folder, '\\');
         t.type = e == Effect::Copy ? DROPIMAGE_COPY : e == Effect::Move ? DROPIMAGE_MOVE : DROPIMAGE_NONE;
         if (e != Effect::None) {
-            wcscpy_s(t.szMessage, e == Effect::Copy ? L"Copy to %1" : L"Move to %1");
+            wcscpy_s(t.szMessage, s_drop.open ? L"Open with %1" : e == Effect::Copy ? L"Copy to %1" : L"Move to %1");
             wcsncpy_s(t.szInsert, leaf && leaf[1] ? leaf + 1 : folder, _TRUNCATE);
         }
     }
@@ -112,6 +112,7 @@ struct Target : IDropTarget {
         ui->mouse = {(p.x + 0.5f) / ui->scale, (p.y + 0.5f) / ui->scale};
         s_drop.effect = Effect::None;
         s_drop.folder[0] = 0;
+        s_drop.open = false;
         DrawFrame();                    // the app says what would happen here
         if (!s_drop.over) s_drop.effect = Effect::None;
     }
@@ -190,9 +191,12 @@ struct Target : IDropTarget {
         if (helper) helper->Drop(d, &p, *effect);
         Pending* job = s_taken;
         s_taken = nullptr;
-        bool moved = s_drop.effect == Effect::Move;
+        bool moved = s_drop.effect == Effect::Move, open = s_drop.open;
         Leave();
-        if (s_into[0]) *effect = Hand(d, keys, pt, allowed);
+        if (s_into[0]) {
+            *effect = Hand(d, keys, pt, allowed);
+            if (open) *effect &= ~DROPEFFECT_MOVE;      // the source must not delete what a program was given
+        }
         else {
             if (!job) *effect = DROPEFFECT_NONE;        // the app will ask first, or did nothing
             else if (moved) {
