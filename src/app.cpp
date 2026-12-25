@@ -22,6 +22,7 @@ static double s_last_frame;
 static bool s_ready, s_in_frame, s_was_animating;
 static HWND s_hwnd;
 constexpr UINT WM_POST = WM_APP + 1;
+static constexpr UINT WM_TOLD = WM_APP + 0x22;
 
 static double Now() {
     LARGE_INTEGER t;
@@ -206,6 +207,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         s_state.tab_over = wp == 1;
         s_state.tab_at = FromScreen({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
         s_ui.Redraw();
+        return 0;
+    case WM_TOLD:
+        if (s_ready && s_app.on_told) { s_app.on_told(s_ui); s_ui.Redraw(); }
         return 0;
     case WM_COPYDATA: {
         const COPYDATASTRUCT* d = (const COPYDATASTRUCT*)lp;
@@ -461,6 +465,10 @@ Str StartTab() {
     return text;
 }
 
+void TellWindows() {
+    for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"haft", nullptr));) if (h != s_hwnd && SameApp(h)) PostMessageW(h, WM_TOLD, 0, 0);
+}
+
 bool HandOver(u32 id, Str text) {
     for (HWND h = nullptr; id && (h = FindWindowExW(nullptr, h, L"haft", nullptr));) {
         if ((u32)(ULONG_PTR)GetPropW(h, kIdProp) != id) continue;
@@ -505,9 +513,9 @@ int Run(const AppDesc& desc) {
     int ww = mi.rcWork.right - mi.rcWork.left, wh = mi.rcWork.bottom - mi.rcWork.top;
     int w = Min((int)(desc.width * s_ui.scale), ww), h = Min((int)(desc.height * s_ui.scale), wh);
     int x = mi.rcWork.left + (ww - w) / 2, y = mi.rcWork.top + (wh - h) / 2;
-    if (desc.at_mouse) {                    // the mouse ends up on the first tab
-        x = Clamp((int)(cursor.x - 70 * s_ui.scale), (int)mi.rcWork.left, (int)mi.rcWork.right - w);
-        y = Clamp((int)(cursor.y - 16 * s_ui.scale), (int)mi.rcWork.top, (int)mi.rcWork.bottom - h);
+    if (desc.at_mouse.x || desc.at_mouse.y) {
+        x = Clamp((int)(cursor.x - desc.at_mouse.x * s_ui.scale), (int)mi.rcWork.left, (int)mi.rcWork.right - w);
+        y = Clamp((int)(cursor.y - desc.at_mouse.y * s_ui.scale), (int)mi.rcWork.top, (int)mi.rcWork.bottom - h);
     }
     SetWindowPos(s_hwnd, nullptr, x, y, w, h,
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);

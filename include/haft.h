@@ -381,11 +381,12 @@ struct AppDesc {
     void (*on_drives)(Ui& ui) = nullptr;            // a drive was plugged in or taken out
     void (*on_activate)(Ui& ui) = nullptr;          // the user came back to the window
     void (*on_render)(Ui& ui, u32 format) = nullptr;    // another program wants what was put on the clipboard as null
+    void (*on_told)(Ui& ui) = nullptr;              // another window of the app called TellWindows. Can come in the middle of a frame
     u32 id = 0;                                     // lets HandOver find this window; 0 = never
     // A tab from another window with the same id, as the text that the app put it in. Return false to refuse it.
     // Like on_handed, this can come in the middle of a frame: keep the text, and make the tab at the start of the next one.
     bool (*on_tab)(Ui& ui, Str tab, Vec2 at) = nullptr;
-    bool at_mouse = false;                          // open under the mouse, for a tab that was dragged out
+    Vec2 at_mouse{};                                // open so that the mouse is at this place in the window, for a tab that was dragged out
     bool (*on_handed)(Ui& ui, Str text) = nullptr;  // from HandOver, between frames or in the middle of one. The window comes to the front if this returns true
 };
 
@@ -398,6 +399,7 @@ bool HandOver(u32 id, Str text);    // before Run: gives text to a window with t
 // Another window is another process of the same program. args: its command line; tab: what StartTab returns there.
 bool NewWindow(const wchar_t* args, Str tab = {});
 Str StartTab();                     // empty if there is none
+void TellWindows();                 // calls on_told in the other windows with this id, as after saving settings that they share
 bool Post(void* msg);   // thread-safe; false if the window is gone (caller keeps ownership)
 
 } // namespace haft

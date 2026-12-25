@@ -174,9 +174,10 @@ An app's own keys: Ctrl+Shift and a letter, or Alt and a letter. Always show the
 - Esc while dragging puts the tab back. A tab must never be lost: the old window keeps it until the new one has it.
 - A tab takes along what the user would miss: the place, the filter, the cursor, and the way back.
 - Closing the last tab closes the window. Closing one with unsaved work is the one time to ask.
-- Windows of an app share settings, also while several are open.
+- Windows of an app share settings, also while several are open: a change in one is saved at once and shows in the others.
 
-In code: `AppDesc::id` and `on_tab`, `ui.TabPlace`, `GiveTab`, `TabOver`, and `NewWindow` with `StartTab`.
+In code: `AppDesc::id` and `on_tab`, `ui.TabPlace`, `GiveTab`, `TabOver`, and `NewWindow` with `StartTab`. For settings, `TellWindows` after saving and
+`on_told` to read them again.
 
 ## Words
 

@@ -302,6 +302,8 @@ void UiBegin(Ui& ui) {
     s.cursor = Cursor::Arrow;
     s.caption = s.max_button = {};
     s.tip_len = 0;
+    if (s.tab_drag && ui.Key(VK_ESCAPE)) s.lost = true;
+    s.tab_drag = false;
 }
 
 static void DrawTooltip(Ui& ui) {

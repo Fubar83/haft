@@ -25,11 +25,12 @@ TabEvent Ui::TabBar(Rect r, const TabItem* tabs, int count, int active_tab, bool
             bool held = st->active == id;
             if (held && fabsf(mouse.x - st->press_pos.x) + fabsf(mouse.y - st->press_pos.y) > 6) st->latched = true;
             bool dragging = held && st->latched;
-            if (dragging && (st->lost || Key(VK_ESCAPE))) {     // called off, or another program took the mouse
+            if (dragging && st->lost) {      // called off with Esc, or another program took the mouse
                 st->active = 0;
                 held = dragging = false;
                 Redraw();
             }
+            st->tab_drag |= dragging;
             bool outside = dragging && !r.Inset(-40, -14).Contains(mouse);
             if (dragging && !outside) {
                 x = r.x0 + Clamp(mouse.x - st->grab - r.x0, 0.0f, full * (count - 1));

@@ -182,6 +182,7 @@ struct UiState {
     float dpi_scale = 1, zoom = 1;
     bool window_active = true;
     bool lost = false;              // the mouse was taken away in this frame, not released
+    bool tab_drag = false;          // a tab is being dragged, so Esc is for that and not for the app
     bool tab_over = false;          // a tab from another window is held at tab_at
     Vec2 tab_at;
     bool dropping = false;          // files are being dragged over the window

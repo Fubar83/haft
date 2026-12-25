@@ -119,10 +119,16 @@ static void Frame(Ui& ui) {
         ui.Fill(side, th.side);
         static bool open = true;
         ui.Section(side.CutTop(ux::Row), L"Places", icon::Home, open);
-        if (open) ui.Text(side.CutTop(ux::Row).Inset(30, 0), L"All notes", ux::Body, th.text);
+        if (open) {
+            Rect row = side.CutTop(ux::Row);
+            ui.Fill(row, th.selection);         // where the user is
+            ui.Text(row.Inset(30, 0), L"All notes", ux::Body, th.text);
+        }
     }
     Rect bar = all.CutTop(ux::Bar);
     ui.Fill({bar.x0, bar.y1 - 1, bar.x1, bar.y1}, th.border);
+    Str typed = ui.Typed();             // typing filters; the field picks the letters up in this frame
+    if (typed.size() && typed[0] > ' ') ui.Focus(kFilter, g_filter.len, -1);
     if (ui.TextField(bar.Inset(4, 3), kFilter, g_filter, L"Filter (Ctrl+F)", icon::Search, true)) g_cursor = 0;
     if (ui.IsFocused(kFilter) && ui.Key(kEnter)) ui.Focus(0);
     if (!ui.AnyOpen() && ui.Key(kEsc)) { g_filter.Set({}); ui.Focus(0); }
