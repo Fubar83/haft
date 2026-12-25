@@ -123,6 +123,16 @@ enum class Font : u8 { Text, Semibold, Mono, Icons, Count };
 enum class Align : u8 { Left, Center, Right };
 struct TextStyle { Font font = Font::Text; float size = 12.5f; };
 
+// Sizes and text styles that all apps share, so that they look alike. What they are for is in docs/UX.md.
+namespace ux {
+constexpr float Title = 32, Bar = 30, Status = 25;              // the strips of a window
+constexpr float RowSmall = 22, Row = 26, RowLarge = 32;
+constexpr float Control = 30, Button = 28;
+constexpr float Gap = 8, GapGroup = 20, Pad = 12;
+constexpr float Narrow = 640;                                   // below this width side panels fold away
+constexpr TextStyle Body{}, Strong{Font::Semibold, 12.5f}, Heading{Font::Semibold, 14}, Note{Font::Text, 12}, Small{Font::Text, 11.5f};
+}
+
 enum class ThemeMode : u8 { System, Light, Dark, Midnight, Ember, Count };
 struct Theme {
     bool dark;
@@ -191,6 +201,7 @@ struct PaletteState {
     bool stay;          // set to keep it open after choosing; cleared when it opens
 };
 
+enum class TabSpot : u8 { Here, Window, Outside };
 enum class Img : u8 { Missing, Pending, Ready, Failed };
 
 struct Column { Str title; float width; float min_width; Align align = Align::Left; };
@@ -296,8 +307,19 @@ struct Ui {
     void Toast(Str text, wchar_t glyph = 0);
     void Tooltip(const Signal& s, Id id, Str text);
 
+    // Parts of a window that look the same in every app. The bars are cut off r, and what is left of the bar is returned.
+    Rect TitleBar(Rect& r, wchar_t glyph, Str title);   // for windows without tabs. Drags the window, and has its buttons
+    Rect StatusBar(Rect& r);
+    void Empty(Rect r, wchar_t glyph, Str title, Str detail);       // instead of content: why there is none, and what to do
+
     // Tabs: draggable to reorder or out of the bar, middle-click to close, animated.
+    // Drag and Drop can also end outside this window: TabPlace says where the mouse is. Esc calls the drag off.
     TabEvent TabBar(Rect r, const TabItem* tabs, int count, int active, bool focused = true);
+
+    // While TabBar reports Drag or Drop. Window: over another window of this app, which is told and can show where the tab would go.
+    TabSpot TabPlace();
+    bool GiveTab(Str tab);                      // to that window. False if it did not take it: then keep the tab
+    bool TabOver(Vec2& at) const;               // a tab from another window is held over this one
 
     // Scrolling region. Only lay out rows between scroll.pos and scroll.pos + view height.
     void BeginScroll(Rect view, Id id, double content_h, Scroll& s);
@@ -359,6 +381,12 @@ struct AppDesc {
     void (*on_drives)(Ui& ui) = nullptr;            // a drive was plugged in or taken out
     void (*on_activate)(Ui& ui) = nullptr;          // the user came back to the window
     void (*on_render)(Ui& ui, u32 format) = nullptr;    // another program wants what was put on the clipboard as null
+    u32 id = 0;                                     // lets HandOver find this window; 0 = never
+    // A tab from another window with the same id, as the text that the app put it in. Return false to refuse it.
+    // Like on_handed, this can come in the middle of a frame: keep the text, and make the tab at the start of the next one.
+    bool (*on_tab)(Ui& ui, Str tab, Vec2 at) = nullptr;
+    bool at_mouse = false;                          // open under the mouse, for a tab that was dragged out
+    bool (*on_handed)(Ui& ui, Str text) = nullptr;  // from HandOver, between frames or in the middle of one. The window comes to the front if this returns true
 };
 
 // Subsequence match that favours word starts and runs. Returns -1 for no match; higher is better.
@@ -366,6 +394,10 @@ int FuzzyMatch(Str text, Str query, u64* marks = nullptr);
 wchar_t FoldCase(wchar_t c);
 
 int Run(const AppDesc& desc);
+bool HandOver(u32 id, Str text);    // before Run: gives text to a window with this id that is already open. False if there is none, or it did not take it
+// Another window is another process of the same program. args: its command line; tab: what StartTab returns there.
+bool NewWindow(const wchar_t* args, Str tab = {});
+Str StartTab();                     // empty if there is none
 bool Post(void* msg);   // thread-safe; false if the window is gone (caller keeps ownership)
 
 } // namespace haft

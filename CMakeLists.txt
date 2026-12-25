@@ -40,4 +40,6 @@ target_link_options(haft PUBLIC
 if(PROJECT_IS_TOP_LEVEL)
   add_executable(hello WIN32 examples/hello.cpp)
   target_link_libraries(hello PRIVATE haft)
+  add_executable(starter WIN32 examples/starter.cpp)
+  target_link_libraries(starter PRIVATE haft)
 endif()

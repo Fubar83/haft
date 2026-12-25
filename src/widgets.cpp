@@ -136,6 +136,33 @@ void Ui::Tooltip(const Signal& s, Id, Str text) {
     memcpy(st->tip, text.data(), st->tip_len * sizeof(wchar_t));
 }
 
+Rect Ui::TitleBar(Rect& r, wchar_t glyph, Str title) {
+    Rect bar = r.CutTop(ux::Title);
+    Fill(bar, theme.window);
+    Fill({bar.x0, bar.y1 - 1, bar.x1, bar.y1}, theme.border);
+    CaptionArea(bar);
+    CaptionButtons(bar);
+    bar.CutLeft(ux::Pad);
+    Icon(bar.CutLeft(16), glyph, 13, theme.accent);
+    bar.CutLeft(ux::Gap);
+    Text(bar.CutLeft(Min(TextWidth(title, ux::Strong) + 1, bar.W())), title, ux::Strong, theme.text);
+    return bar;
+}
+
+Rect Ui::StatusBar(Rect& r) {
+    Rect bar = r.CutBottom(ux::Status);
+    Fill(bar, theme.window);
+    Fill({bar.x0, bar.y0, bar.x1, bar.y0 + 1}, theme.border);
+    return bar.Inset(ux::Pad, 0);
+}
+
+void Ui::Empty(Rect r, wchar_t glyph, Str title, Str detail) {
+    Rect c = r.Center(Min(r.W() - 20, 420.0f), 90);
+    Icon(c.CutTop(42), glyph, 26, theme.faint);
+    Text(c.CutTop(24), title, {Font::Semibold, 13}, theme.text, Align::Center);
+    Text(c.CutTop(20), detail, ux::Note, theme.muted, Align::Center);
+}
+
 bool Ui::Splitter(Rect h, Id id, float& value, float lo, float hi, bool vertical) {
     Signal s = Interact(id, h);
     if (s.pressed) st->grab = value;

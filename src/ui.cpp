@@ -356,6 +356,7 @@ void UiEnd(Ui& ui) {
     // Edges last exactly one frame.
     memset(s.in.pressed, 0, sizeof s.in.pressed);
     memset(s.in.released, 0, sizeof s.in.released);
+    s.lost = false;
     s.in.wheel = s.in.wheel_x = 0;
     s.in.wheel_precise = false;
     s.in.keys.Clear();

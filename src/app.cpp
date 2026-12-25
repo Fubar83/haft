@@ -7,6 +7,14 @@
 namespace haft {
 
 static Ui s_ui;
+static constexpr ULONG_PTR kHanded = 0x48414654;
+static constexpr ULONG_PTR kTab = 0x48414655;
+static constexpr UINT WM_TABOVER = WM_APP + 0x21;       // to another window of the app. wp: 1 over it, 0 gone; lp: where on the screen
+static HWND s_tab_to;                                   // the window that a tab is held over
+static POINT s_tab_pt;
+static bool s_tab_asked;
+static void TabTo(HWND h, POINT p);
+static const wchar_t* const kIdProp = L"haft.id";
 static UiState s_state;
 static AppDesc s_app;
 static LARGE_INTEGER s_freq, s_t0;
@@ -45,6 +53,8 @@ static void DoFrame() {
     UiBegin(s_ui);
     s_app.frame(s_ui);
     UiEnd(s_ui);
+    if (!s_tab_asked) TabTo(nullptr, {});       // the drag is over, or back in here
+    s_tab_asked = false;
 
     int quads = 0;
     for (auto& l : s_state.layers) quads += l.n;
@@ -86,6 +96,10 @@ float Ui::GetZoom() const { return st->zoom; }
 void Ui::Quit() { PostMessageW(hwnd, WM_CLOSE, 0, 0); }
 bool Post(void* msg) { return s_hwnd && PostMessageW(s_hwnd, WM_POST, 0, (LPARAM)msg); }
 
+static Vec2 FromScreen(POINT p) {
+    ScreenToClient(s_hwnd, &p);
+    return {(p.x + 0.5f) / s_ui.scale, (p.y + 0.5f) / s_ui.scale};
+}
 static void SetMouse(POINT client) { s_ui.mouse = {(client.x + 0.5f) / s_ui.scale, (client.y + 0.5f) / s_ui.scale}; }
 
 static void ButtonEvent(int b, bool down) {
@@ -187,6 +201,30 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         else if (s_ready && s_app.on_activate) s_app.on_activate(s_ui);
         s_ui.Redraw();
         break;
+    case WM_TABOVER:
+        if (!s_app.on_tab) return 0;
+        s_state.tab_over = wp == 1;
+        s_state.tab_at = FromScreen({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        s_ui.Redraw();
+        return 0;
+    case WM_COPYDATA: {
+        const COPYDATASTRUCT* d = (const COPYDATASTRUCT*)lp;
+        if (d->dwData == kTab && s_ready && s_app.id && s_app.on_tab && d->cbData >= sizeof(POINT) && !(d->cbData % sizeof(wchar_t))) {
+            POINT at;
+            memcpy(&at, d->lpData, sizeof at);
+            s_state.tab_over = false;
+            s_ui.Redraw();
+            if (!s_app.on_tab(s_ui, {(const wchar_t*)d->lpData + sizeof at / sizeof(wchar_t), (d->cbData - sizeof at) / sizeof(wchar_t)}, FromScreen(at))) return FALSE;
+            SetForegroundWindow(hwnd);
+            return TRUE;
+        }
+        if (!s_ready || !s_app.id || !s_app.on_handed || d->dwData != kHanded || d->cbData % sizeof(wchar_t)) return FALSE;
+        if (!s_app.on_handed(s_ui, {(const wchar_t*)d->lpData, d->cbData / sizeof(wchar_t)})) return FALSE;
+        if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+        SetForegroundWindow(hwnd);
+        s_ui.Redraw();
+        return TRUE;
+    }
     case WM_RENDERFORMAT: if (s_app.on_render) s_app.on_render(s_ui, (u32)wp); return 0;
     case WM_DEVICECHANGE:
         if ((wp == 0x8000 /*DBT_DEVICEARRIVAL*/ || wp == 0x8004 /*DBT_DEVICEREMOVECOMPLETE*/) && s_ready && s_app.on_drives) { s_app.on_drives(s_ui); s_ui.Redraw(); }
@@ -234,6 +272,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         ButtonEvent(GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? 3 : 4, msg == WM_XBUTTONDOWN);
         return TRUE;
     case WM_CAPTURECHANGED:
+        if ((HWND)lp != hwnd) for (int i = 0; i < 5; i++) s_state.lost |= in.down[i];
         if ((HWND)lp != hwnd) for (int i = 0; i < 5; i++) if (in.down[i]) { in.down[i] = false; in.released[i] = true; }
         s_ui.Redraw();
         return 0;
@@ -335,6 +374,106 @@ static float SinceProcessStart() {
     return (v(n) - v(c)) / 10000.0f;
 }
 
+// ---------------------------------------------------- tabs between windows
+static bool SameApp(HWND h) {
+    wchar_t c[8];
+    return h && s_app.id && GetClassNameW(h, c, ARRAYSIZE(c)) == 4 && !wcscmp(c, L"haft") && (u32)(ULONG_PTR)GetPropW(h, kIdProp) == s_app.id;
+}
+static void TabTo(HWND h, POINT p) {
+    if (s_tab_to && s_tab_to != h) PostMessageW(s_tab_to, WM_TABOVER, 0, 0);
+    if (h && (h != s_tab_to || p.x != s_tab_pt.x || p.y != s_tab_pt.y)) PostMessageW(h, WM_TABOVER, 1, MAKELPARAM(p.x, p.y));
+    s_tab_to = h;
+    s_tab_pt = p;
+}
+TabSpot Ui::TabPlace() {
+    POINT p;
+    GetCursorPos(&p);
+    HWND h = GetAncestor(WindowFromPoint(p), GA_ROOT);
+    s_tab_asked = true;
+    bool other = h != s_hwnd && SameApp(h);
+    TabTo(other ? h : nullptr, p);
+    return h == s_hwnd ? TabSpot::Here : other ? TabSpot::Window : TabSpot::Outside;
+}
+bool Ui::GiveTab(Str tab) {
+    if (!s_tab_to) return false;
+    size_t bytes = tab.size() * sizeof(wchar_t);
+    char* b = (char*)malloc(sizeof(POINT) + bytes);
+    if (!b) return false;
+    memcpy(b, &s_tab_pt, sizeof(POINT));
+    memcpy(b + sizeof(POINT), tab.data(), bytes);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(s_tab_to, &pid);
+    AllowSetForegroundWindow(pid);
+    COPYDATASTRUCT d{kTab, (DWORD)(sizeof(POINT) + bytes), b};
+    DWORD_PTR took = 0;
+    // No time limit while it is alive: if it took the tab after we gave up, there would be two.
+    bool ok = SendMessageTimeoutW(s_tab_to, WM_COPYDATA, 0, (LPARAM)&d, SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG, 5000, &took) && took;
+    free(b);
+    return ok;
+}
+bool Ui::TabOver(Vec2& at) const {
+    if (!st->tab_over) return false;
+    // The other window may be gone without a word; then the button is up.
+    if (!((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000)) { st->tab_over = false; return false; }
+    const_cast<Ui*>(this)->WakeIn(0.25);
+    at = st->tab_at;
+    return true;
+}
+
+static const wchar_t* const kTabVar = L"HAFT_TAB";     // by the environment, since a command line would need quoting
+bool NewWindow(const wchar_t* args, Str tab) {
+    wchar_t exe[1024];
+    DWORD n = GetModuleFileNameW(nullptr, exe, ARRAYSIZE(exe));
+    size_t a = args ? wcslen(args) : 0;
+    if (!n || n == ARRAYSIZE(exe) || tab.size() > 30000) return false;
+    wchar_t* cmd = (wchar_t*)malloc((n + a + 4 + tab.size() + 1) * sizeof(wchar_t));
+    if (!cmd) return false;
+    wchar_t* t = cmd + n + a + 4;
+    cmd[0] = '"';
+    memcpy(cmd + 1, exe, n * sizeof(wchar_t));
+    cmd[n + 1] = '"';
+    cmd[n + 2] = ' ';
+    if (a) memcpy(cmd + n + 3, args, a * sizeof(wchar_t));
+    cmd[n + 3 + a] = 0;
+    memcpy(t, tab.data(), tab.size() * sizeof(wchar_t));
+    t[tab.size()] = 0;
+    if (tab.size()) SetEnvironmentVariableW(kTabVar, t);
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi;
+    bool ok = CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
+    SetEnvironmentVariableW(kTabVar, nullptr);
+    free(cmd);
+    if (!ok) return false;
+    AllowSetForegroundWindow(pi.dwProcessId);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+Str StartTab() {
+    static wchar_t* text;
+    if (!text) {
+        DWORD n = GetEnvironmentVariableW(kTabVar, nullptr, 0);
+        text = (wchar_t*)calloc(n + 1, sizeof(wchar_t));
+        if (!text) abort();
+        if (n) GetEnvironmentVariableW(kTabVar, text, n);
+        SetEnvironmentVariableW(kTabVar, nullptr);      // not for the programs that this one starts
+    }
+    return text;
+}
+
+bool HandOver(u32 id, Str text) {
+    for (HWND h = nullptr; id && (h = FindWindowExW(nullptr, h, L"haft", nullptr));) {
+        if ((u32)(ULONG_PTR)GetPropW(h, kIdProp) != id) continue;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        AllowSetForegroundWindow(pid);          // only the program that the user just started may pass this on
+        COPYDATASTRUCT d{kHanded, (DWORD)(text.size() * sizeof(wchar_t)), (void*)text.data()};
+        DWORD_PTR took = 0;
+        if (SendMessageTimeoutW(h, WM_COPYDATA, 0, (LPARAM)&d, SMTO_ABORTIFHUNG, 3000, &took) && took) return true;
+    }
+    return false;
+}
+
 int Run(const AppDesc& desc) {
     s_app = desc;
     QueryPerformanceFrequency(&s_freq);
@@ -365,7 +504,12 @@ int Run(const AppDesc& desc) {
     s_ui.scale = s_state.dpi_scale = GetDpiForWindow(s_hwnd) / 96.0f;
     int ww = mi.rcWork.right - mi.rcWork.left, wh = mi.rcWork.bottom - mi.rcWork.top;
     int w = Min((int)(desc.width * s_ui.scale), ww), h = Min((int)(desc.height * s_ui.scale), wh);
-    SetWindowPos(s_hwnd, nullptr, mi.rcWork.left + (ww - w) / 2, mi.rcWork.top + (wh - h) / 2, w, h,
+    int x = mi.rcWork.left + (ww - w) / 2, y = mi.rcWork.top + (wh - h) / 2;
+    if (desc.at_mouse) {                    // the mouse ends up on the first tab
+        x = Clamp((int)(cursor.x - 70 * s_ui.scale), (int)mi.rcWork.left, (int)mi.rcWork.right - w);
+        y = Clamp((int)(cursor.y - 16 * s_ui.scale), (int)mi.rcWork.top, (int)mi.rcWork.bottom - h);
+    }
+    SetWindowPos(s_hwnd, nullptr, x, y, w, h,
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 
     MARGINS margins{-1, -1, -1, -1};
@@ -384,6 +528,7 @@ int Run(const AppDesc& desc) {
     s_ready = true;
     DoFrame();                              // draw before showing, so there is never an empty window
     s_ui.stats.startup_ms = SinceProcessStart();
+    if (desc.id) SetPropW(s_hwnd, kIdProp, (HANDLE)(ULONG_PTR)desc.id);      // before showing it, which can draw the next frame already
     ShowWindow(s_hwnd, SW_SHOWNORMAL);
 
     while (Pump()) {

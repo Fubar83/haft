@@ -33,6 +33,12 @@ add_executable(my_app WIN32 main.cpp)
 target_link_libraries(my_app PRIVATE haft)
 ```
 
+## One look for all apps
+
+[docs/UX.md](docs/UX.md) says how apps on Haft look and behave: what each component is for and when not to use it, the keys that mean
+the same everywhere, and what an app decides for itself. Read it before building one. [examples/starter.cpp](examples/starter.cpp) is a small app
+that follows it, to start from.
+
 ## A minimal app
 
 ```cpp
@@ -71,12 +77,15 @@ with `atexit` are not run. Global constructors are.
 | `src/drag.cpp` | Drag and drop with other programs |
 | `src/app.cpp`, `src/entry.cpp` | Window, message loop, frame scheduling; startup |
 | `examples/hello.cpp` | The app above |
+| `examples/starter.cpp` | An app with a side panel, a list and commands, to start from |
+| `docs/UX.md` | How apps look and behave |
 
 ## Not done yet
 
 - UI Automation (screen readers cannot see the controls)
 - Complex text shaping (Arabic, Indic scripts, ligatures) and colour emoji
-- Multi-line text editing, multiple windows
+- Multi-line text editing
+- Several windows in one process. Each window is a process of its own, and tabs can be dragged between them
 
 ## License
 
