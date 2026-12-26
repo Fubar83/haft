@@ -14,6 +14,10 @@ How apps built on Haft look and behave. The aim is that someone who knows one of
 5. **Nothing moves by itself.** What the user looks at or points at stays where it is when results arrive.
 6. **Remember.** The app opens the way it was left. Settings happen where they matter, not in a settings window.
 7. **Quiet.** No splash screens, tours, badges, sounds, or messages about the app itself.
+8. **There at once.** The first picture already has the content in it, not an empty window that fills up.
+
+In code, for the last one: call `Warm` before `Run`, as soon as it is certain that there will be a window, and start reading the content in
+`AppDesc::on_start`. Loading the graphics driver takes longer than anything else, so what is ready by then costs no time.
 
 ## The window
 
@@ -140,7 +144,15 @@ clears first the filter and then the marks. A click selects, a double click open
 | `Progress` | Work of more than half a second whose length is known, with a way to stop it | Work of unknown length: say what is counted so far |
 | `Tooltip` | The name and key of an icon, or text that was cut off | Anything the user needs to know to go on |
 
-Never open a dialog by itself while the user is working, unless their own action needs the answer.
+Never open a dialog by itself while the user is working, unless their own action needs the answer. Then:
+
+- Finish everything that doesn't need it first, and ask once about all of the rest, not once for each.
+- Open it with `by_itself`, so that for a moment no key answers it. The user may be typing.
+- Say what is in the way and how to get past it, in words: "“Report.docx” is open in Word". Never an error code.
+- Offer to try again where trying again can help, and to skip where the rest can go on without it.
+
+Never show message boxes, progress windows or error windows of Windows itself. Exceptions are what only Windows may ask, such as
+permission as an administrator, and its Properties window.
 
 ## Keys
 
@@ -209,6 +221,7 @@ installed, and doesn't call home.
 
 ## Before a release
 
+- [ ] No message box, progress window or error window of Windows shows up, also when a file is in use, missing or not yours
 - [ ] Every action is in the F1 list, and the whole app can be used without a mouse
 - [ ] Light, Dark, Midnight and Ember have all been looked at, also with the window inactive
 - [ ] It works at 520 x 340, and at 100%, 150% and 200%

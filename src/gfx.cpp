@@ -47,7 +47,8 @@ static DWORD WINAPI CreateDevice(void*) {
     return 0;
 }
 
-void GfxBeginDevice() { g.device_thread = CreateThread(nullptr, 0, CreateDevice, nullptr, 0, nullptr); }
+bool GfxFits(int w, int h) { return g.w == w && g.h == h; }
+void GfxBeginDevice() { if (!g.device_thread && !g.dev) g.device_thread = CreateThread(nullptr, 0, CreateDevice, nullptr, 0, nullptr); }
 
 static bool CreateTarget() {
     ID3D11Texture2D* back = nullptr;

@@ -230,7 +230,7 @@ struct FileDrop {
     Effect preferred;           // what it suggests, or None
     u32 mods;
     const wchar_t* paths;       // null-separated, ending with an empty string
-    int count;                  // 0: content that is no file yet, such as a mail attachment. Pass it to DropInto
+    int count;                  // 0: content that is no file yet, such as a mail attachment. Pass it to SaveDrop
     Effect effect;              // yours to set
     wchar_t folder[1024];       // yours to set, for the text beside the pointer
     bool open;                  // yours to set: folder is a program, which DropInto starts with the files
@@ -336,7 +336,8 @@ struct Ui {
     int Palette(Id id, PaletteState& p, Str placeholder, const PaletteItem* items, int count);
     // Modal prompt. Enter confirms, Esc cancels. Pass a field to ask for text. Returns 1 confirmed, 0 cancelled, -1 otherwise.
     // More answers get a button each and return 2, 3 and so on; the first letter of any button works as well.
-    void OpenDialog(Id id, TextBuf* field = nullptr, int sel_to = -1);
+    // by_itself: not right after something the user did, so for a moment no key answers it.
+    void OpenDialog(Id id, TextBuf* field = nullptr, int sel_to = -1, bool by_itself = false);
     int Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field = nullptr, bool danger = false,
                const Str* more = nullptr, int more_n = 0, Str cancel = {});
     bool IsOpen(Id id) const;
@@ -364,7 +365,10 @@ struct Ui {
     // The same for what is no file yet. Over this window Drop() gives the paths as they are. When it goes to another
     // program, fetch makes the files and puts the paths of those in; false calls it off. They can only be copied.
     void DragFiles(Arr<wchar_t> paths, bool (*fetch)(Ui& ui, Arr<wchar_t>& paths));
-    void DropInto(const wchar_t* folder);       // in the frame that has dropped set: lets Windows put the content there
+    // In the frame that has dropped set: starts a program with the files, or
+    void DropInto(const wchar_t* program);
+    // writes content that is no file yet into an empty folder. Goes on in the background if the source allows it, and calls done at the end.
+    void SaveDrop(const wchar_t* folder, void (*done)(Ui& ui, const wchar_t* folder, int saved, int failed));
     // Copying in the background after a drop? Take a token in that frame, and hand it back when the files are no longer needed.
     void* TakeDrop();
     void DropDone(void* token, bool ok);
@@ -376,6 +380,9 @@ struct AppDesc {
     const wchar_t* title = L"haft";
     int width = 1180, height = 760;
     bool mica = false;                              // let the wallpaper tint the title bar (Windows 11)
+    // Once, before the first frame and while the graphics driver is still loading, which takes longer than anything else. What
+    // is started here and posts its result within that time is in the first picture.
+    void (*on_start)(Ui& ui) = nullptr;
     void (*frame)(Ui& ui) = nullptr;
     void (*on_post)(Ui& ui, void* msg) = nullptr;   // receives Post() messages on the UI thread
     void (*on_drives)(Ui& ui) = nullptr;            // a drive was plugged in or taken out
@@ -394,6 +401,7 @@ struct AppDesc {
 int FuzzyMatch(Str text, Str query, u64* marks = nullptr);
 wchar_t FoldCase(wchar_t c);
 
+void Warm();        // optional, before Run: starts loading the graphics driver. Call it as soon as it is certain that there will be a window
 int Run(const AppDesc& desc);
 bool HandOver(u32 id, Str text);    // before Run: gives text to a window with this id that is already open. False if there is none, or it did not take it
 // Another window is another process of the same program. args: its command line; tab: what StartTab returns there.

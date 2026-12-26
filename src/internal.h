@@ -63,6 +63,7 @@ struct Quad {
     Color c0, c1, bc;
 };
 
+bool GfxFits(int w, int h);                      // that is the size already
 void GfxBeginDevice();                          // starts device creation on a worker thread
 bool GfxInit(HWND hwnd, int w, int h);
 void GfxResize(int w, int h);
@@ -149,6 +150,7 @@ struct UiState {
     Vec2 menu_at;
     int menu_sel = -1;
     double menu_time = 0;
+    bool by_itself = false;         // the dialog
     bool menu_fresh = false;
     wchar_t menu_text[64];
     TextBuf menu_query{menu_text, 64};
@@ -194,6 +196,7 @@ void ApplyTheme(Ui& ui);
 Rect CurrentClip(Ui& ui);
 bool LayerBlocked(Ui& ui);
 void DrawToast(Ui& ui);
+void DragFinish();                              // waits for what SaveDrop is still writing
 void DrawFrame();                               // right now, unless one is being drawn
 Quad* Emit(Ui& ui, Rect r, float grow);
 

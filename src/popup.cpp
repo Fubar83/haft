@@ -249,8 +249,9 @@ int Ui::Palette(Id id, PaletteState& p, Str placeholder, const PaletteItem* item
 }
 
 // -------------------------------------------------------------------- dialog
-void Ui::OpenDialog(Id id, TextBuf* field, int sel_to) {
+void Ui::OpenDialog(Id id, TextBuf* field, int sel_to, bool by_itself) {
     OpenMenu(id, {});
+    st->by_itself = by_itself;
     if (field) Focus(id ^ 0x5EA, 0, sel_to);
     else st->focus = 0;
 }
@@ -280,6 +281,7 @@ int Ui::Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field, bool d
         theme.on_accent = on;
     } else ok = Button(row.CutRight(Max(bw, 90.0f)), confirm, ButtonKind::Primary);
     row.CutRight(8);
+    bool plain = no.empty() && !more_n;
     if (no.empty()) no = L"Cancel";
     cancel = Button(row.CutRight(90), no);
     int other = 0;
@@ -288,15 +290,17 @@ int Ui::Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field, bool d
         if (Button(row.CutRight(Max(TextWidth(more[i], {Font::Semibold, 12.5f}) + 34, 90.0f)), more[i])) other = i + 2;
     }
     // A question may turn up by itself while the user is typing, so keys only count after a moment.
-    bool ready = field || !more_n || time - st->menu_time > 0.6;
-    if (more_n && !field && ready) for (int k = 0; k < st->in.chars.n; k++) {
+    bool ready = !st->by_itself || time - st->menu_time > 0.6;
+    if (!ready) WakeIn(0.6);
+    bool letters = (more_n || !plain) && !field && !danger;     // nothing is lost by one letter
+    if (letters && ready) for (int k = 0; k < st->in.chars.n; k++) {
         wchar_t c = st->in.chars[k];
         c = FoldCase(c);
         for (int i = 0; i < more_n; i++) if (c == FoldCase(more[i][0])) other = i + 2;
         if (c == FoldCase(confirm[0])) ok = true;
         if (c == FoldCase(no[0])) cancel = true;
     }
-    if (!more_n) Text(row, L"Enter to confirm, Esc to cancel", {Font::Text, 11.5f}, theme.faint);
+    if (plain) Text(row, L"Enter to confirm, Esc to cancel", {Font::Text, 11.5f}, theme.faint);
     PopId();
     if (Key(VK_RETURN) && ready) ok = true;
     if (pop.Finish(r, ok || cancel || other)) cancel = true;

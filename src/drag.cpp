@@ -4,6 +4,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl_core.h>
+#include <stddef.h>
+#include <stdio.h>
 #include <new>
 
 namespace haft {
@@ -12,7 +14,9 @@ static FileDrop s_drop;
 static Arr<wchar_t> s_paths;            // what s_drop.paths points to
 static Arr<wchar_t> s_out;              // what DragFiles was given
 static bool (*s_fetch)(Ui&, Arr<wchar_t>&);     // makes files of it, if it is none yet
-static wchar_t s_into[1024];            // where DropInto wants the content
+static wchar_t s_into[1024];            // what DropInto starts
+static wchar_t s_save[1024];            // where SaveDrop wants the content
+static void (*s_saved)(Ui&, const wchar_t*, int, int);
 static wchar_t s_said[1024];            // the folder the drag image names
 static Effect s_said_effect;
 
@@ -87,6 +91,176 @@ static void Say(IDataObject* d, Effect e, const wchar_t* folder) {
     SetBlock(d, Format(CFSTR_DROPDESCRIPTION), &t, sizeof t);
 }
 
+// ---------------------------------------------------- content that is no file yet
+// The source describes the files, and then hands out what is in each of them. The names come from another program, so
+// they must not lead out of the folder.
+static bool Whole(HANDLE h, const void* data, size_t size) {
+    for (size_t at = 0; at < size;) {
+        DWORD did = 0, n = (DWORD)Min<size_t>(size - at, 1 << 24);
+        if (!WriteFile(h, (const char*)data + at, n, &did, nullptr) || !did) return false;
+        at += did;
+    }
+    return true;
+}
+static bool SaveOne(IDataObject* d, int i, const FILEDESCRIPTORW& x, const wchar_t* path) {
+    FORMATETC f{Format(CFSTR_FILECONTENTS), nullptr, DVASPECT_CONTENT, i, TYMED_ISTREAM | TYMED_HGLOBAL | TYMED_ISTORAGE};
+    STGMEDIUM m{};
+    HRESULT hr = d->GetData(&f, &m);
+    for (DWORD one : {(DWORD)TYMED_ISTREAM, (DWORD)TYMED_HGLOBAL, (DWORD)TYMED_ISTORAGE}) if (hr != S_OK) { f.tymed = one; m = {}; hr = d->GetData(&f, &m); }
+    if (hr != S_OK) return false;
+    bool ok = false;
+    if (m.tymed == TYMED_ISTORAGE) {
+        IStorage* out = nullptr;
+        if (SUCCEEDED(StgCreateDocfile(path, STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, &out))) {
+            ok = SUCCEEDED(m.pstg->CopyTo(0, nullptr, nullptr, out)) && SUCCEEDED(out->Commit(STGC_DEFAULT));
+            out->Release();
+        }
+    } else {
+        HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            if (m.tymed == TYMED_HGLOBAL) {
+                size_t n = GlobalSize(m.hGlobal);
+                u64 said = (u64)x.nFileSizeHigh << 32 | x.nFileSizeLow;
+                if (x.dwFlags & FD_FILESIZE && said < n) n = (size_t)said;      // the block may be larger
+                if (const void* p = GlobalLock(m.hGlobal)) { ok = Whole(h, p, n); GlobalUnlock(m.hGlobal); }
+                else ok = !n;
+            } else if (m.tymed == TYMED_ISTREAM) {
+                constexpr ULONG kPart = 256 << 10;
+                void* part = malloc(kPart);
+                m.pstm->Seek({}, STREAM_SEEK_SET, nullptr);     // by custom it stands at the end of what was written
+                for (ok = part != nullptr; ok;) {
+                    ULONG n = 0;
+                    HRESULT r = m.pstm->Read(part, kPart, &n);
+                    if (FAILED(r)) ok = false;
+                    else if (!n) break;
+                    else ok = Whole(h, part, n);
+                }
+                free(part);
+            }
+            if (ok && x.dwFlags & FD_WRITESTIME) SetFileTime(h, nullptr, nullptr, &x.ftLastWriteTime);
+            CloseHandle(h);
+        }
+    }
+    ReleaseStgMedium(&m);
+    if (!ok) DeleteFileW(path);
+    return ok;
+}
+// Turns a name into one that is safe below the folder. False if nothing is left of it.
+static bool SafeName(const wchar_t* in, wchar_t (&out)[MAX_PATH]) {
+    int n = 0, from = 0;
+    for (const wchar_t* p = in;; p++) {
+        bool end = !*p || *p == '\\' || *p == '/';
+        if (!end) { if (n < MAX_PATH - 2) out[n++] = *p < 32 || wcschr(L":*?\"<>|", *p) ? L'_' : *p; continue; }
+        while (n > from && (out[n - 1] == '.' || out[n - 1] == ' ')) n--;
+        int stem = 0;       // some names are those of devices, whatever comes after the dot
+        while (from + stem < n && out[from + stem] != '.') stem++;
+        bool device = false;
+        for (const wchar_t* w : {L"con", L"prn", L"aux", L"nul"}) device |= stem == 3 && !_wcsnicmp(out + from, w, 3);
+        for (const wchar_t* w : {L"com", L"lpt"}) device |= stem == 4 && !_wcsnicmp(out + from, w, 3) && out[from + 3] >= '0' && out[from + 3] <= '9';
+        if (device && n < MAX_PATH - 2) { memmove(out + from + 1, out + from, (n - from) * sizeof(wchar_t)); out[from] = '_'; n++; }
+        if (n > from) { if (*p) out[n++] = '\\'; from = n; }
+        if (!*p) break;
+    }
+    while (n && out[n - 1] == '\\') n--;
+    out[n] = 0;
+    return n > 0;
+}
+static int SaveAll(IDataObject* d, const wchar_t* folder, int& failed) {
+    FORMATETC f{Format(CFSTR_FILEDESCRIPTORW), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    STGMEDIUM m{};
+    int saved = 0;
+    failed = 0;
+    if (d->GetData(&f, &m) != S_OK) return 0;
+    if (const FILEGROUPDESCRIPTORW* g = (const FILEGROUPDESCRIPTORW*)GlobalLock(m.hGlobal)) {
+        size_t size = GlobalSize(m.hGlobal), head = offsetof(FILEGROUPDESCRIPTORW, fgd);
+        int count = size < head ? 0 : (int)Min<size_t>(g->cItems, (size - head) / sizeof(FILEDESCRIPTORW));
+        for (int i = 0; i < count; i++) {
+            FILEDESCRIPTORW x = g->fgd[i];
+            x.cFileName[MAX_PATH - 1] = 0;
+            wchar_t name[MAX_PATH], path[1024 + MAX_PATH + 16];
+            if (!SafeName(x.cFileName, name)) { failed++; continue; }
+            int root = swprintf_s(path, folder[0] == '\\' && folder[1] == '\\' && folder[2] != '?' ? L"\\\\?\\UNC%s\\" : folder[0] == '\\' ? L"%s\\" : L"\\\\?\\%s\\", folder[0] == '\\' && folder[2] != '?' ? folder + 1 : folder);
+            wcscat_s(path, name);
+            for (wchar_t* p = path + root; *p; p++) if (*p == '\\') { *p = 0; CreateDirectoryW(path, nullptr); *p = '\\'; }
+            if (x.dwFlags & FD_ATTRIBUTES && x.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { CreateDirectoryW(path, nullptr); saved++; continue; }
+            // Two attachments may well have the same name.
+            wchar_t *leaf = wcsrchr(path, '\\'), *dot = wcsrchr(leaf, '.'), end[MAX_PATH];
+            if (!dot || dot == leaf + 1) dot = path + wcslen(path);
+            wcscpy_s(end, dot);
+            for (int k = 2; k < 1000 && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES; k++) swprintf_s(dot, ARRAYSIZE(path) - (dot - path), L" (%d)%s", k, end);
+            if (SaveOne(d, i, x, path)) saved++; else failed++;
+        }
+        GlobalUnlock(m.hGlobal);
+    }
+    ReleaseStgMedium(&m);
+    return saved;
+}
+struct SaveJob {
+    wchar_t folder[1024];
+    void (*done)(Ui&, const wchar_t*, int, int);
+    IStream* passed;                    // the source, on its way to the other thread
+    IDataObjectAsyncCapability* async;
+    int saved, failed;
+    volatile LONG over;
+};
+static Ui* s_ui;
+static Arr<SaveJob*> s_saving;
+static DWORD WINAPI SaveThread(void* ctx) {
+    SaveJob* j = (SaveJob*)ctx;
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IDataObject* d = nullptr;
+    if (SUCCEEDED(CoGetInterfaceAndReleaseStream(j->passed, IID_PPV_ARGS(&d)))) { j->saved = SaveAll(d, j->folder, j->failed); d->Release(); }
+    CoUninitialize();
+    InterlockedExchange(&j->over, 1);
+    return 0;
+}
+static void CALLBACK SaveTimer(HWND, UINT, UINT_PTR timer, DWORD) {
+    for (int i = s_saving.n; i--;) {
+        SaveJob* j = s_saving[i];
+        if (!j->over) continue;
+        s_saving.Remove(i);
+        j->async->EndOperation(j->failed || !j->saved ? E_FAIL : S_OK, nullptr, DROPEFFECT_COPY);
+        j->async->Release();
+        j->done(*s_ui, j->folder, j->saved, j->failed);
+        free(j);
+        s_ui->Redraw();
+    }
+    if (!s_saving.n) KillTimer(nullptr, timer);
+}
+static DWORD Save(Ui& ui, IDataObject* d) {
+    int failed = 0;
+    BOOL can = FALSE;
+    IDataObjectAsyncCapability* a = nullptr;
+    SaveJob* j = (SaveJob*)calloc(1, sizeof(SaveJob));
+    if (!j) abort();
+    s_ui = &ui;
+    wcscpy_s(j->folder, s_save);
+    j->done = s_saved;
+    if (SUCCEEDED(d->QueryInterface(IID_PPV_ARGS(&a))) && SUCCEEDED(a->GetAsyncMode(&can)) && can && SUCCEEDED(CoMarshalInterThreadInterfaceInStream(IID_IDataObject, d, &j->passed))) {
+        if (SUCCEEDED(a->StartOperation(nullptr))) {
+            j->async = a;
+            HANDLE t = CreateThread(nullptr, 0, SaveThread, j, 0, nullptr);
+            if (!t) SaveThread(j); else CloseHandle(t);
+            s_saving.Push(j);
+            if (s_saving.n == 1) SetTimer(nullptr, 0, 30, SaveTimer);
+            return DROPEFFECT_COPY;
+        }
+        CoReleaseMarshalData(j->passed);
+        j->passed->Release();
+    }
+    if (a) a->Release();
+    free(j);
+    HCURSOR was = ::SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+    int saved = SaveAll(d, s_save, failed);
+    ::SetCursor(was);
+    s_saved(ui, s_save, saved, failed);
+    return saved && !failed ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+}
+
+void DragFinish() {
+    for (MSG m; s_saving.n && GetMessageW(&m, nullptr, 0, 0) > 0;) DispatchMessageW(&m);
+}
+
 struct Target : IDropTarget {
     IDataObject* data = nullptr;
     IDropTargetHelper* helper = nullptr;
@@ -155,8 +329,7 @@ struct Target : IDropTarget {
         return S_OK;
     }
 
-    // Content that is not a file yet, such as a mail attachment or something inside a zip folder: Explorer's own code
-    // for dropping on a folder knows how to turn it into one.
+    // On a program: Windows starts it with the files.
     static DWORD Hand(IDataObject* d, DWORD keys, POINTL pt, DWORD allowed) {
         IShellItem* it = nullptr;
         IDropTarget* t = nullptr;
@@ -183,7 +356,7 @@ struct Target : IDropTarget {
         ReadPaths(d);                   // some programs only create the files now
         SetForegroundWindow(ui->hwnd);
         s_taken = nullptr;
-        s_into[0] = 0;
+        s_into[0] = s_save[0] = 0;
         s_drop.dropped = true;
         Update(keys, pt, allowed);
         s_drop.dropped = false;
@@ -193,7 +366,8 @@ struct Target : IDropTarget {
         s_taken = nullptr;
         bool moved = s_drop.effect == Effect::Move, open = s_drop.open;
         Leave();
-        if (s_into[0]) {
+        if (s_save[0]) *effect = Save(*ui, d);
+        else if (s_into[0]) {
             *effect = Hand(d, keys, pt, allowed);
             if (open) *effect &= ~DROPEFFECT_MOVE;      // the source must not delete what a program was given
         }
@@ -253,7 +427,11 @@ FileDrop& Ui::Drop() {
     return s_drop;
 }
 
-void Ui::DropInto(const wchar_t* folder) { wcsncpy_s(s_into, folder, _TRUNCATE); }
+void Ui::DropInto(const wchar_t* program) { wcsncpy_s(s_into, program, _TRUNCATE); }
+void Ui::SaveDrop(const wchar_t* folder, void (*done)(Ui&, const wchar_t*, int, int)) {
+    wcsncpy_s(s_save, folder, _TRUNCATE);
+    s_saved = done;
+}
 
 void* Ui::TakeDrop() {
     if (!s_taken) s_taken = (Pending*)calloc(1, sizeof(Pending));

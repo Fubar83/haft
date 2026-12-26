@@ -177,7 +177,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_SIZE:
         s_ui.Redraw();
-        if (wp != SIZE_MINIMIZED) DoFrame();        // keep content glued to the edge while resizing
+        if (wp != SIZE_MINIMIZED && !GfxFits(LOWORD(lp), HIWORD(lp))) DoFrame();     // keep content glued to the edge while resizing
         return 0;
     case WM_ENTERSIZEMOVE: SetTimer(hwnd, 1, 15, nullptr); return 0;
     case WM_EXITSIZEMOVE: KillTimer(hwnd, 1); return 0;
@@ -482,6 +482,7 @@ bool HandOver(u32 id, Str text) {
     return false;
 }
 
+void Warm() { GfxBeginDevice(); }
 int Run(const AppDesc& desc) {
     s_app = desc;
     QueryPerformanceFrequency(&s_freq);
@@ -528,11 +529,14 @@ int Run(const AppDesc& desc) {
 
     RECT rc;
     GetClientRect(s_hwnd, &rc);
-    if (!TextInit() || !GfxInit(s_hwnd, rc.right, rc.bottom)) {
+    bool text = TextInit();
+    if (text && desc.on_start) desc.on_start(s_ui);
+    if (!text || !GfxInit(s_hwnd, rc.right, rc.bottom)) {
         MessageBoxW(nullptr, L"Could not initialise Direct3D or DirectWrite.", desc.title, MB_ICONERROR);
         return 1;
     }
 
+    for (MSG m; PeekMessageW(&m, s_hwnd, WM_POST, WM_POST, PM_REMOVE);) DispatchMessageW(&m);      // what has arrived is in the first frame
     s_ready = true;
     DoFrame();                              // draw before showing, so there is never an empty window
     s_ui.stats.startup_ms = SinceProcessStart();
@@ -552,6 +556,7 @@ int Run(const AppDesc& desc) {
             MsgWaitForMultipleObjectsEx(0, nullptr, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
     }
+    DragFinish();
     return 0;
 }
 
