@@ -148,7 +148,7 @@ struct Theme {
 namespace icon {
 constexpr wchar_t Add = 0xE710, Close = 0xE8BB, Minimize = 0xE921, Maximize = 0xE922, Restore = 0xE923;
 constexpr wchar_t Back = 0xE72B, Forward = 0xE72A, Up = 0xE74A, Refresh = 0xE72C, Search = 0xE721;
-constexpr wchar_t ChevronRight = 0xE76C, ChevronDown = 0xE70D, ChevronUp = 0xE70E, Check = 0xE73E;
+constexpr wchar_t ChevronLeft = 0xE76B, ChevronRight = 0xE76C, ChevronDown = 0xE70D, ChevronUp = 0xE70E, Check = 0xE73E;
 constexpr wchar_t Copy = 0xE8C8, OpenNew = 0xE8A7, Home = 0xE80F, Desktop = 0xE7F4, Download = 0xE896;
 constexpr wchar_t Folder = 0xE8D5, Document = 0xE8A5, Page = 0xE7C3, Photo = 0xE8B9, Music = 0xE8D6;
 constexpr wchar_t Video = 0xE714, Code = 0xE943, Zip = 0xF012, Settings = 0xE713, Drive = 0xEDA2;
@@ -202,6 +202,7 @@ struct PaletteState {
 };
 
 enum class TabSpot : u8 { Here, Window, Outside };
+struct WindowPlace { int x, y, w, h; bool max; };       // in pixels of the screen
 enum class Img : u8 { Missing, Pending, Ready, Failed };
 
 struct Column { Str title; float width; float min_width; Align align = Align::Left; };
@@ -335,11 +336,13 @@ struct Ui {
     void OpenPalette(Id id, PaletteState& p, Str query = {});
     int Palette(Id id, PaletteState& p, Str placeholder, const PaletteItem* items, int count);
     // Modal prompt. Enter confirms, Esc cancels. Pass a field to ask for text. Returns 1 confirmed, 0 cancelled, -1 otherwise.
+    // It stays until it is answered: neither a click beside it nor a visit to another program closes it.
     // More answers get a button each and return 2, 3 and so on; the first letter of any button works as well.
-    // by_itself: not right after something the user did, so for a moment no key answers it.
+    // by_itself: not right after something the user did, so for a moment nothing answers it.
+    // problem: what is wrong with what is typed so far. It takes the place of detail, and only Cancel works until it is gone.
     void OpenDialog(Id id, TextBuf* field = nullptr, int sel_to = -1, bool by_itself = false);
     int Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field = nullptr, bool danger = false,
-               const Str* more = nullptr, int more_n = 0, Str cancel = {});
+               const Str* more = nullptr, int more_n = 0, Str cancel = {}, Str problem = {});
     bool IsOpen(Id id) const;
     bool AnyOpen() const;
     void ClosePopup();
@@ -355,8 +358,11 @@ struct Ui {
     void SetZoom(float z);                      // scales the whole interface; applies next frame
     float GetZoom() const;
     bool animations = true;
-    void SetClipboard(Str s);
+    bool SetClipboard(Str s);                   // false if another program keeps the clipboard to itself: say so
     void Quit();
+    void WindowTitle(Str s);                    // for the taskbar and Alt+Tab: what is open, then the app
+    WindowPlace GetPlace() const;               // to be remembered, and given to AppDesc the next time. Also works after Run
+    void Attention();                           // the taskbar button flashes until the user comes back. Not while they are here
     void Later(void (*fn)(Ui& ui));             // runs after this frame. The place for anything with its own message loop
 
     // Drag and drop with other programs
@@ -379,6 +385,7 @@ struct Ui {
 struct AppDesc {
     const wchar_t* title = L"haft";
     int width = 1180, height = 760;
+    WindowPlace place{};                            // where the window was, from GetPlace. Used if that screen is still there
     bool mica = false;                              // let the wallpaper tint the title bar (Windows 11)
     // Once, before the first frame and while the graphics driver is still loading, which takes longer than anything else. What
     // is started here and posts its result within that time is in the first picture.
@@ -408,6 +415,7 @@ bool HandOver(u32 id, Str text);    // before Run: gives text to a window with t
 bool NewWindow(const wchar_t* args, Str tab = {});
 Str StartTab();                     // empty if there is none
 void TellWindows();                 // calls on_told in the other windows with this id, as after saving settings that they share
+bool ClipboardOpen(HWND__* owner);  // OpenClipboard with some patience: other programs look at everything that is put there
 bool Post(void* msg);   // thread-safe; false if the window is gone (caller keeps ownership)
 
 } // namespace haft

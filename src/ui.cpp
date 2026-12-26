@@ -188,7 +188,7 @@ Signal Ui::Interact(Id id, Rect r, bool focusable) {
         s.press_pos = mouse;
         s.latched = false;
         sig.pressed = true;
-        sig.double_clicked = in.clicks == 2;
+        sig.double_clicked = !(in.clicks & 1);      // four quick clicks are two double clicks
         if (focusable) { s.focus = id; s.focus_set = true; s.ring = false; }
     }
     if (s.active == id) {
@@ -300,7 +300,7 @@ void UiBegin(Ui& ui) {
     s.animating = false;
     s.wake_at = 1e300;
     s.cursor = Cursor::Arrow;
-    s.caption = s.max_button = {};
+    s.caption = s.max_button = s.buttons = {};
     s.tip_len = 0;
     if (s.tab_drag && ui.Key(VK_ESCAPE)) s.lost = true;
     s.tab_drag = false;

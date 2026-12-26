@@ -64,6 +64,8 @@ void Ui::OpenMenu(Id id, Vec2 at) {
     st->menu_sel = -1;
     st->menu_time = time;
     st->menu_fresh = true;
+    st->modal = false;
+    st->menu_scroll = {};
     st->menu_query.Set({});
     Focus(id ^ 0x5EA);
 }
@@ -82,11 +84,11 @@ struct PopupScope {
         t = 1 - (1 - t) * (1 - t);
         ui.st->opacity = t;
     }
-    // Also closes the popup when the user clicks elsewhere or presses Escape. Returns true if dismissed.
-    bool Finish(Rect r, bool done) {
+    // Also closes the popup when the user presses Escape, or clicks elsewhere unless it is a dialog. Returns true if dismissed.
+    bool Finish(Rect r, bool done, bool ready = true) {
         UiState& s = *ui.st;
-        bool outside = (s.in.pressed[0] || s.in.pressed[1]) && !r.Contains(ui.mouse) && !s.menu_fresh;
-        bool dismissed = !done && (ui.Key(VK_ESCAPE) || outside);
+        bool outside = (s.in.pressed[0] || s.in.pressed[1]) && !r.Contains(ui.mouse) && !s.menu_fresh && !s.modal;
+        bool dismissed = !done && ready && (ui.Key(VK_ESCAPE) || outside);
         s.menu_fresh = false;
         if (done || dismissed) ui.ClosePopup();
         s.opacity = 1;
@@ -125,6 +127,8 @@ int Ui::Menu(Id id, const MenuItem* items, int count) {
     }
     if (!shown) h += kRowH;
     float x = st->menu_at.x, y = st->menu_at.y;
+    float all = h - (search ? 38.0f : 8.0f);        // of the list
+    h = Min(h, window.H() - 12);
     if (x + w > window.x1 - 6) x = Max(6.0f, x - w);
     if (y + h > window.y1 - 6) y = Max(6.0f, window.y1 - 6 - h);
     Rect r = Rect{x, y, x + w, y + h}.Offset(0, -5 * (1 - p.t));
@@ -148,10 +152,16 @@ int Ui::Menu(Id id, const MenuItem* items, int count) {
             at = (at + step + count) % count;
             if (usable(at)) { st->menu_sel = at; break; }
         }
+        double top = 0;
+        for (int i = 0; i < st->menu_sel; i++) if (query.empty() || (!items[i].separator && FuzzyMatch(items[i].text, query) >= 0)) top += items[i].separator ? kSep : kRowH;
+        ScrollTo(st->menu_scroll, top, top + kRowH, in.H());
     }
     int chosen = -1;
     if (Key(VK_RETURN) && st->menu_sel >= 0) chosen = st->menu_sel;
 
+    Rect view = in;
+    BeginScroll(view, id ^ 0x5C0, all, st->menu_scroll);
+    in = Rect{in.x0, in.y0 - (float)st->menu_scroll.pos, all > view.H() + 1 ? in.x1 - 10 : in.x1, in.y0 - (float)st->menu_scroll.pos + all};
     if (!shown) Text(in.CutTop(kRowH).Inset(10, 0), L"No matching commands", {}, theme.faint);
     for (int i = 0; i < count; i++) {
         const MenuItem& m = items[i];
@@ -175,6 +185,7 @@ int Ui::Menu(Id id, const MenuItem* items, int count) {
         if (!m.disabled) KeyCaps(c, m.shortcut);
         TextMarked(c, m.text, {}, fg, marks, theme.accent);
     }
+    EndScroll(view, id ^ 0x5C0, all, st->menu_scroll);
     p.Finish(r, chosen >= 0);
     return chosen;
 }
@@ -251,12 +262,14 @@ int Ui::Palette(Id id, PaletteState& p, Str placeholder, const PaletteItem* item
 // -------------------------------------------------------------------- dialog
 void Ui::OpenDialog(Id id, TextBuf* field, int sel_to, bool by_itself) {
     OpenMenu(id, {});
+    st->modal = true;
     st->by_itself = by_itself;
+    if (by_itself) Attention();
     if (field) Focus(id ^ 0x5EA, 0, sel_to);
     else st->focus = 0;
 }
 
-int Ui::Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field, bool danger, const Str* more, int more_n, Str no) {
+int Ui::Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field, bool danger, const Str* more, int more_n, Str no, Str problem) {
     if (st->menu != id) return -1;
     PopupScope pop(*this);
     float w = Min(500.0f, window.W() - 32), h = 104 + (field ? 40.0f : 0.0f);
@@ -266,7 +279,9 @@ int Ui::Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field, bool d
     Panel(*this, r);
     Rect in = r.Inset(16, 12);
     Text(in.CutTop(22), title, {Font::Semibold, 13.5f}, theme.text);
-    Text(in.CutTop(20), detail, {Font::Text, 12}, theme.muted);
+    bool wrong = !problem.empty();
+    Text(in.CutTop(20), wrong ? problem : detail, {Font::Text, 12}, wrong ? theme.danger : theme.muted);
+    if (field && !st->focus) { st->focus = id ^ 0x5EA; st->focus_set = true; }        // after a click beside it, typing goes on where it was
     if (field) { in.CutTop(8); TextField(in.CutTop(30), id ^ 0x5EA, *field, {}); }
     Rect row = in.CutBottom(28);
     PushId(id);
@@ -289,7 +304,7 @@ int Ui::Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field, bool d
         row.CutRight(8);
         if (Button(row.CutRight(Max(TextWidth(more[i], {Font::Semibold, 12.5f}) + 34, 90.0f)), more[i])) other = i + 2;
     }
-    // A question may turn up by itself while the user is typing, so keys only count after a moment.
+    // A question may turn up by itself while the user is typing or clicking, so for a moment nothing counts.
     bool ready = !st->by_itself || time - st->menu_time > 0.6;
     if (!ready) WakeIn(0.6);
     bool letters = (more_n || !plain) && !field && !danger;     // nothing is lost by one letter
@@ -302,8 +317,10 @@ int Ui::Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field, bool d
     }
     if (plain) Text(row, L"Enter to confirm, Esc to cancel", {Font::Text, 11.5f}, theme.faint);
     PopId();
-    if (Key(VK_RETURN) && ready) ok = true;
-    if (pop.Finish(r, ok || cancel || other)) cancel = true;
+    if (Key(VK_RETURN)) ok = true;
+    if (!ready) ok = cancel = other = 0;
+    if (wrong) ok = other = 0;
+    if (pop.Finish(r, ok || cancel || other, ready)) cancel = true;
     return other ? other : ok ? 1 : cancel ? 0 : -1;
 }
 
@@ -320,10 +337,11 @@ void DrawToast(Ui& ui) {
     UiState& s = *ui.st;
     if (!s.toast_len) return;
     double age = ui.time - s.toast_time;
-    if (age > 2.8) { s.toast_len = 0; return; }
-    if (age < 2.6) ui.WakeIn(2.6 - age);
-    float t = ui.Animate(0x70A57, age < 2.6 ? 1.0f : 0.0f, 22, 0);
-    if (age >= 2.6) s.animating = true;
+    double stay = 2.6 + Max(0, s.toast_len - 40) * 0.04;        // long ones take longer to read
+    if (age > stay + 0.2) { s.toast_len = 0; return; }
+    if (age < stay) ui.WakeIn(stay - age);
+    float t = ui.Animate(0x70A57, age < stay ? 1.0f : 0.0f, 22, 0);
+    if (age >= stay) s.animating = true;
     ui.BeginOverlay();
     s.opacity = t;
     Str text{s.toast, (size_t)s.toast_len};

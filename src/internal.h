@@ -143,7 +143,7 @@ struct UiState {
     double wake_at = 1e300;
     Cursor cursor = Cursor::Arrow;
 
-    Rect caption, max_button;
+    Rect caption, max_button, buttons;
     Arr<Rect> hits;                 // interactive rects, so the title bar knows what not to drag
 
     Id menu = 0;
@@ -151,7 +151,9 @@ struct UiState {
     int menu_sel = -1;
     double menu_time = 0;
     bool by_itself = false;         // the dialog
+    bool modal = false;             // it is a dialog, which stays until it is answered
     bool menu_fresh = false;
+    Scroll menu_scroll{};           // in a window too low for the whole menu
     wchar_t menu_text[64];
     TextBuf menu_query{menu_text, 64};
 

@@ -95,6 +95,33 @@ void Ui::SetAccent(Color c) { st->accent = c; SetTheme(st->mode); }
 void Ui::SetZoom(float z) { st->zoom = Clamp(z, 0.6f, 2.5f); Redraw(); }
 float Ui::GetZoom() const { return st->zoom; }
 void Ui::Quit() { PostMessageW(hwnd, WM_CLOSE, 0, 0); }
+void Ui::WindowTitle(Str s) {
+    wchar_t now[256], next[256];
+    size_t n = Min(s.size(), ARRAYSIZE(next) - 1);
+    memcpy(next, s.data(), n * sizeof(wchar_t));
+    next[n] = 0;
+    if (!GetWindowTextW(hwnd, now, ARRAYSIZE(now)) || wcscmp(now, next)) SetWindowTextW(hwnd, next);
+}
+static WindowPlace s_last;          // of a window that was closed
+WindowPlace Ui::GetPlace() const {
+    if (!s_hwnd) return s_last;
+    WINDOWPLACEMENT p{sizeof p};
+    MONITORINFO mi{sizeof mi};
+    RECT r;
+    if (!GetWindowPlacement(hwnd, &p) || !GetWindowRect(hwnd, &r)) return {};
+    bool max = IsZoomed(hwnd) || (IsIconic(hwnd) && p.flags & WPF_RESTORETOMAXIMIZED);
+    if (max || IsIconic(hwnd)) {            // the place it goes back to, which Windows counts from the work area
+        r = p.rcNormalPosition;
+        GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mi);
+        OffsetRect(&r, mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top);
+    }
+    return {r.left, r.top, r.right - r.left, r.bottom - r.top, max};
+}
+void Ui::Attention() {
+    if (st->window_active) return;
+    FLASHWINFO f{sizeof f, hwnd, FLASHW_TRAY | FLASHW_TIMERNOFG, 3, 0};
+    FlashWindowEx(&f);
+}
 bool Post(void* msg) { return s_hwnd && PostMessageW(s_hwnd, WM_POST, 0, (LPARAM)msg); }
 
 static Vec2 FromScreen(POINT p) {
@@ -146,7 +173,7 @@ static LRESULT HitTest(LPARAM lp) {
         if (r) return HTRIGHT;
     }
     Vec2 m{(p.x + 0.5f) / s_ui.scale, (p.y + 0.5f) / s_ui.scale};
-    if (s_state.menu) return HTCLIENT;
+    if (s_state.menu) return s_state.modal && s_state.caption.Contains(m) && !s_state.buttons.Contains(m) ? HTCAPTION : HTCLIENT;      // to see what is behind a question
     if (s_state.max_button.Contains(m)) return HTMAXBUTTON;     // Windows 11 shows Snap Layouts for this
     for (Rect& r : s_state.hits) if (r.Contains(m)) return HTCLIENT;
     return s_state.caption.Contains(m) ? HTCAPTION : HTCLIENT;
@@ -198,7 +225,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_ACTIVATE:
         s_state.window_active = LOWORD(wp) != WA_INACTIVE;
-        if (!s_state.window_active) s_state.menu = 0;
+        if (!s_state.window_active && !s_state.modal) s_state.menu = 0;     // a question waits, with what was typed: the answer may be in another program
         else if (s_ready && s_app.on_activate) s_app.on_activate(s_ui);
         s_ui.Redraw();
         break;
@@ -326,6 +353,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         s_ui.Redraw();
         return 0;
     case WM_DESTROY:
+        s_last = s_ui.GetPlace();
         s_ready = false;
         s_hwnd = nullptr;
         PostQuitMessage(0);
@@ -503,7 +531,10 @@ int Run(const AppDesc& desc) {
     POINT cursor;
     GetCursorPos(&cursor);
     MONITORINFO mi{sizeof mi};
-    GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &mi);
+    const WindowPlace& was = desc.place;
+    RECT old{was.x, was.y, was.x + was.w, was.y + was.h};
+    HMONITOR there = was.w > 0 && was.h > 0 && !desc.at_mouse.x && !desc.at_mouse.y ? MonitorFromRect(&old, MONITOR_DEFAULTTONULL) : nullptr;     // it may have been unplugged
+    GetMonitorInfoW(there ? there : MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &mi);
     // No WS_SYSMENU: otherwise DWM paints its own caption buttons behind our transparent title bar.
     DWORD style = WS_THICKFRAME | WS_CAPTION | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
     s_hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, wc.lpszClassName, desc.title, style,
@@ -512,8 +543,12 @@ int Run(const AppDesc& desc) {
     s_ui.hwnd = s_hwnd;
     s_ui.scale = s_state.dpi_scale = GetDpiForWindow(s_hwnd) / 96.0f;
     int ww = mi.rcWork.right - mi.rcWork.left, wh = mi.rcWork.bottom - mi.rcWork.top;
-    int w = Min((int)(desc.width * s_ui.scale), ww), h = Min((int)(desc.height * s_ui.scale), wh);
+    int w = Min(was.w > 0 ? was.w : (int)(desc.width * s_ui.scale), ww + 16), h = Min(was.h > 0 ? was.h : (int)(desc.height * s_ui.scale), wh + 8);      // the borders at the sides can't be seen
     int x = mi.rcWork.left + (ww - w) / 2, y = mi.rcWork.top + (wh - h) / 2;
+    if (there) {        // never where its title bar can't be reached, and in the middle if the screen was larger then
+        if (w == was.w) x = Clamp(was.x, (int)mi.rcWork.left - w + 160, (int)mi.rcWork.right - 160);
+        if (h == was.h) y = Clamp(was.y, (int)mi.rcWork.top, (int)mi.rcWork.bottom - 60);
+    }
     if (desc.at_mouse.x || desc.at_mouse.y) {
         x = Clamp((int)(cursor.x - desc.at_mouse.x * s_ui.scale), (int)mi.rcWork.left, (int)mi.rcWork.right - w);
         y = Clamp((int)(cursor.y - desc.at_mouse.y * s_ui.scale), (int)mi.rcWork.top, (int)mi.rcWork.bottom - h);
@@ -541,7 +576,7 @@ int Run(const AppDesc& desc) {
     DoFrame();                              // draw before showing, so there is never an empty window
     s_ui.stats.startup_ms = SinceProcessStart();
     if (desc.id) SetPropW(s_hwnd, kIdProp, (HANDLE)(ULONG_PTR)desc.id);      // before showing it, which can draw the next frame already
-    ShowWindow(s_hwnd, SW_SHOWNORMAL);
+    ShowWindow(s_hwnd, there && was.max ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
 
     while (Pump()) {
         bool due = Now() >= s_state.wake_at;

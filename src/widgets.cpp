@@ -302,17 +302,26 @@ int Ui::TableHeader(Rect r, Id id, Column* cols, int count, int sort_col, bool a
 }
 
 // ---------------------------------------------------------------- text field
-void Ui::SetClipboard(Str s) {
-    if (!OpenClipboard(hwnd)) return;
+bool ClipboardOpen(HWND owner) {
+    for (int i = 0; i < 12; i++) { if (OpenClipboard(owner)) return true; Sleep(10); }
+    return false;
+}
+static const wchar_t kClipBusy[] = L"Another program is using the clipboard. Try again";
+
+bool Ui::SetClipboard(Str s) {
+    if (!ClipboardOpen(hwnd)) return false;
     EmptyClipboard();
+    bool ok = false;
     if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (s.size() + 1) * sizeof(wchar_t))) {
         wchar_t* p = (wchar_t*)GlobalLock(h);
         memcpy(p, s.data(), s.size() * sizeof(wchar_t));
         p[s.size()] = 0;
         GlobalUnlock(h);
-        if (!SetClipboardData(CF_UNICODETEXT, h)) GlobalFree(h);
+        ok = SetClipboardData(CF_UNICODETEXT, h);
+        if (!ok) GlobalFree(h);
     }
     CloseClipboard();
+    return ok;
 }
 
 static void PushUndo(UiState& s, const TextBuf& b, bool typing) {
@@ -445,13 +454,14 @@ bool Ui::TextField(Rect r, Id id, TextBuf& b, Str placeholder, wchar_t glyph, bo
                 if (!ctrl) { used = false; break; }
                 if (s.caret != s.anchor && !b.secret) {
                     int a = Min(s.caret, s.anchor), z = Max(s.caret, s.anchor);
-                    SetClipboard(b.View().substr(a, z - a));
-                    if (k.vk == 'X') changed |= ReplaceSel(s, b, {}, false);
+                    if (!SetClipboard(b.View().substr(a, z - a))) Toast(kClipBusy, icon::Info);
+                    else if (k.vk == 'X') changed |= ReplaceSel(s, b, {}, false);
                 }
                 break;
             case 'V':
                 if (!ctrl) { used = false; break; }
-                if (OpenClipboard(hwnd)) {
+                if (!ClipboardOpen(hwnd)) Toast(kClipBusy, icon::Info);
+                else {
                     if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
                         if (const wchar_t* p = (const wchar_t*)GlobalLock(h)) {
                             size_t n = 0, max = GlobalSize(h) / sizeof(wchar_t);
@@ -528,6 +538,9 @@ void Ui::CaptionButtons(Rect& bar) {
     bool zoomed = IsZoomed(hwnd);
     Color fg = st->window_active ? theme.text : theme.faint;
     PushId(0xCA97);
+    int layer = st->layer;
+    if (st->menu && st->modal) st->layer = 1;       // these also work while a question is open
+    st->buttons = bar;
     for (int i = 0; i < 3; i++) {
         Rect r = bar.CutRight(42);
         Id id = MakeId((u64)i);
@@ -545,6 +558,8 @@ void Ui::CaptionButtons(Rect& bar) {
             else PostMessageW(hwnd, WM_SYSCOMMAND, i == 2 ? SC_MINIMIZE : zoomed ? SC_RESTORE : SC_MAXIMIZE, 0);
         }
     }
+    st->buttons.x0 = bar.x1;
+    st->layer = layer;
     PopId();
 }
 

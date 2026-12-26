@@ -144,6 +144,9 @@ clears first the filter and then the marks. A click selects, a double click open
 | `Progress` | Work of more than half a second whose length is known, with a way to stop it | Work of unknown length: say what is counted so far |
 | `Tooltip` | The name and key of an icon, or text that was cut off | Anything the user needs to know to go on |
 
+A dialog stays until it is answered. A click beside it or a visit to another program doesn't close it: that is no answer, and the
+other program may be where the answer is. While a name is typed, say at once what is wrong with it (`problem`), and keep what was typed.
+
 Never open a dialog by itself while the user is working, unless their own action needs the answer. Then:
 
 - Finish everything that doesn't need it first, and ask once about all of the rest, not once for each.
@@ -185,6 +188,9 @@ An app's own keys: Ctrl+Shift and a letter, or Alt and a letter. Always show the
 - Tabs are dragged to another place, to another pane, to another window of the same app, or outside to get a window of their own.
 - Esc while dragging puts the tab back. A tab must never be lost: the old window keeps it until the new one has it.
 - A tab takes along what the user would miss: the place, the filter, the cursor, and the way back.
+- More tabs than fit scroll, with the wheel or the arrows. The active one is always in view.
+- The window opens where it was, in the size it had, with the same columns and panels (`ui.GetPlace`, `AppDesc::place`).
+- The taskbar and Alt+Tab name what is open first, then the app (`ui.WindowTitle`).
 - Closing the last tab closes the window. Closing one with unsaved work is the one time to ask.
 - Windows of an app share settings, also while several are open: a change in one is saved at once and shows in the others.
 
