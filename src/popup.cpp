@@ -260,6 +260,86 @@ int Ui::Palette(Id id, PaletteState& p, Str placeholder, const PaletteItem* item
 }
 
 // -------------------------------------------------------------------- dialog
+struct SignInParts { TextBuf& word; bool& keep; Str label; };
+// Draws any dialog and says what was answered. sign: field is a user name, and this comes below it.
+static int Ask(Ui& ui, Id id, Str title, Str detail, Str confirm, TextBuf* field, bool danger, const Str* more, int more_n, Str no, Str problem, SignInParts* sign = nullptr) {
+    UiState& st = *ui.st;
+    Theme& theme = ui.theme;
+    const Rect window = ui.window;
+    PopupScope pop(ui);
+    int first = st.focusables.n;
+    float w = Min(500.0f, window.W() - 32), h = 104 + (sign ? 112.0f : field ? 40.0f : 0.0f);
+    float y = Max(40.0f, window.H() * 0.24f) - 8 * (1 - pop.t);
+    Rect r{(window.W() - w) * 0.5f, y, (window.W() + w) * 0.5f, y + h};
+    ui.Fill(window, Rgb(0x000000, theme.dark ? 0.28f : 0.12f));
+    Panel(ui, r);
+    Rect in = r.Inset(16, 12);
+    ui.Text(in.CutTop(22), title, {Font::Semibold, 13.5f}, theme.text);
+    bool wrong = !problem.empty();
+    ui.Text(in.CutTop(20), wrong ? problem : detail, {Font::Text, 12}, wrong ? theme.danger : theme.muted);
+    if (field && !st.focus) { st.focus = id ^ 0x5EA; st.focus_set = true; }        // after a click beside it, typing goes on where it was
+    if (field) {
+        in.CutTop(8);
+        Rect line = in.CutTop(30);
+        if (sign) ui.Text(line.CutLeft(78), L"User name", {Font::Text, 12}, theme.muted);
+        ui.TextField(line, id ^ 0x5EA, *field, {});
+    }
+    bool ok = false, cancel = false;
+    if (sign) {
+        in.CutTop(6);
+        Rect line = in.CutTop(30);
+        ui.Text(line.CutLeft(78), L"Password", {Font::Text, 12}, theme.muted);
+        ui.TextField(line, id ^ 0x5EB, sign->word, {});
+        in.CutTop(8);
+        line = in.CutTop(22);
+        line.CutLeft(78);
+        bool caps = GetKeyState(VK_CAPITAL) & 1;
+        if (caps) ui.Text(line.CutRight(96), L"Caps Lock is on", {Font::Text, 12}, theme.text, Align::Right);
+        if (st.focus == ui.MakeId(sign->label) && ui.Key(VK_RETURN)) ok = true;       // Space is for the box, Enter for all of it
+        ui.Checkbox(line.CutLeft(Min(ui.TextWidth(sign->label) + 30, line.W())), sign->label, sign->keep);
+    }
+    Rect row = in.CutBottom(28);
+    ui.PushId(id);
+    float bw = ui.TextWidth(confirm, {Font::Semibold, 12.5f}) + 34;
+    if (danger) {
+        Color keep = theme.accent, on = theme.on_accent;
+        theme.accent = Rgb(0xC9303C);
+        theme.on_accent = Rgb(0xFFFFFF);
+        ok |= ui.Button(row.CutRight(Max(bw, 90.0f)), confirm, ButtonKind::Primary);
+        theme.accent = keep;
+        theme.on_accent = on;
+    } else ok |= ui.Button(row.CutRight(Max(bw, 90.0f)), confirm, ButtonKind::Primary);
+    row.CutRight(8);
+    bool plain = no.empty() && !more_n;
+    if (no.empty()) no = L"Cancel";
+    cancel = ui.Button(row.CutRight(90), no);
+    int other = 0;
+    for (int i = 0; i < more_n; i++) {
+        row.CutRight(8);
+        if (ui.Button(row.CutRight(Max(ui.TextWidth(more[i], {Font::Semibold, 12.5f}) + 34, 90.0f)), more[i])) other = i + 2;
+    }
+    // A question may turn up by itself while the user is typing or clicking, so for a moment nothing counts.
+    bool ready = !st.by_itself || ui.time - st.menu_time > 0.6;
+    if (!ready) ui.WakeIn(0.6);
+    bool letters = (more_n || !plain) && !field && !danger;     // nothing is lost by one letter
+    if (letters && ready) for (int k = 0; k < st.in.chars.n; k++) {
+        wchar_t c = st.in.chars[k];
+        c = FoldCase(c);
+        for (int i = 0; i < more_n; i++) if (c == FoldCase(more[i][0])) other = i + 2;
+        if (c == FoldCase(confirm[0])) ok = true;
+        if (c == FoldCase(no[0])) cancel = true;
+    }
+    if (plain) ui.Text(row, L"Enter to confirm, Esc to cancel", {Font::Text, 11.5f}, theme.faint);
+    ui.PopId();
+    if (sign && st.focus == (id ^ 0x5EA) && !sign->word.len && ui.Key(VK_RETURN)) ui.Focus(id ^ 0x5EB);        // the name is only half of it
+    if (ui.Key(VK_RETURN)) ok = true;
+    MoveFocus(ui, first);
+    if (!ready) ok = cancel = other = 0;
+    if (wrong) ok = other = 0;
+    if (pop.Finish(r, ok || cancel || other, ready)) cancel = true;
+    return other ? other : ok ? 1 : cancel ? 0 : -1;
+}
+
 void Ui::OpenDialog(Id id, TextBuf* field, int sel_to, bool by_itself) {
     OpenMenu(id, {});
     st->modal = true;
@@ -270,58 +350,18 @@ void Ui::OpenDialog(Id id, TextBuf* field, int sel_to, bool by_itself) {
 }
 
 int Ui::Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field, bool danger, const Str* more, int more_n, Str no, Str problem) {
-    if (st->menu != id) return -1;
-    PopupScope pop(*this);
-    float w = Min(500.0f, window.W() - 32), h = 104 + (field ? 40.0f : 0.0f);
-    float y = Max(40.0f, window.H() * 0.24f) - 8 * (1 - pop.t);
-    Rect r{(window.W() - w) * 0.5f, y, (window.W() + w) * 0.5f, y + h};
-    Fill(window, Rgb(0x000000, theme.dark ? 0.28f : 0.12f));
-    Panel(*this, r);
-    Rect in = r.Inset(16, 12);
-    Text(in.CutTop(22), title, {Font::Semibold, 13.5f}, theme.text);
-    bool wrong = !problem.empty();
-    Text(in.CutTop(20), wrong ? problem : detail, {Font::Text, 12}, wrong ? theme.danger : theme.muted);
-    if (field && !st->focus) { st->focus = id ^ 0x5EA; st->focus_set = true; }        // after a click beside it, typing goes on where it was
-    if (field) { in.CutTop(8); TextField(in.CutTop(30), id ^ 0x5EA, *field, {}); }
-    Rect row = in.CutBottom(28);
-    PushId(id);
-    bool ok = false, cancel = false;
-    float bw = TextWidth(confirm, {Font::Semibold, 12.5f}) + 34;
-    if (danger) {
-        Color keep = theme.accent, on = theme.on_accent;
-        theme.accent = Rgb(0xC9303C);
-        theme.on_accent = Rgb(0xFFFFFF);
-        ok = Button(row.CutRight(Max(bw, 90.0f)), confirm, ButtonKind::Primary);
-        theme.accent = keep;
-        theme.on_accent = on;
-    } else ok = Button(row.CutRight(Max(bw, 90.0f)), confirm, ButtonKind::Primary);
-    row.CutRight(8);
-    bool plain = no.empty() && !more_n;
-    if (no.empty()) no = L"Cancel";
-    cancel = Button(row.CutRight(90), no);
-    int other = 0;
-    for (int i = 0; i < more_n; i++) {
-        row.CutRight(8);
-        if (Button(row.CutRight(Max(TextWidth(more[i], {Font::Semibold, 12.5f}) + 34, 90.0f)), more[i])) other = i + 2;
-    }
-    // A question may turn up by itself while the user is typing or clicking, so for a moment nothing counts.
-    bool ready = !st->by_itself || time - st->menu_time > 0.6;
-    if (!ready) WakeIn(0.6);
-    bool letters = (more_n || !plain) && !field && !danger;     // nothing is lost by one letter
-    if (letters && ready) for (int k = 0; k < st->in.chars.n; k++) {
-        wchar_t c = st->in.chars[k];
-        c = FoldCase(c);
-        for (int i = 0; i < more_n; i++) if (c == FoldCase(more[i][0])) other = i + 2;
-        if (c == FoldCase(confirm[0])) ok = true;
-        if (c == FoldCase(no[0])) cancel = true;
-    }
-    if (plain) Text(row, L"Enter to confirm, Esc to cancel", {Font::Text, 11.5f}, theme.faint);
-    PopId();
-    if (Key(VK_RETURN)) ok = true;
-    if (!ready) ok = cancel = other = 0;
-    if (wrong) ok = other = 0;
-    if (pop.Finish(r, ok || cancel || other, ready)) cancel = true;
-    return other ? other : ok ? 1 : cancel ? 0 : -1;
+    return st->menu == id ? Ask(*this, id, title, detail, confirm, field, danger, more, more_n, no, problem) : -1;
+}
+
+void Ui::OpenSignIn(Id id, TextBuf& name, TextBuf& word, bool by_itself) {
+    word.secret = true;
+    OpenDialog(id, &name, -1, by_itself);
+    if (name.len) Focus(id ^ 0x5EB);
+}
+
+int Ui::SignIn(Id id, Str title, Str detail, TextBuf& name, TextBuf& word, bool& keep, Str confirm, Str keep_label) {
+    SignInParts parts{word, keep, keep_label};
+    return st->menu == id ? Ask(*this, id, title, detail, confirm, &name, false, nullptr, 0, {}, {}, &parts) : -1;
 }
 
 // --------------------------------------------------------------------- toast

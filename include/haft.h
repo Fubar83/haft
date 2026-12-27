@@ -113,9 +113,10 @@ struct Rect {
 struct Color { u8 r = 0, g = 0, b = 0, a = 0; };
 constexpr Color Rgb(u32 hex, float a = 1) { return {u8(hex >> 16), u8(hex >> 8), u8(hex), u8(a * 255 + 0.5f)}; }
 constexpr Color Fade(Color c, float a) { c.a = u8(c.a * a + 0.5f); return c; }
-constexpr Color Mix(Color a, Color b, float t) {
-    auto m = [t](u8 x, u8 y) { return u8(x + (y - x) * t + 0.5f); };
-    return {m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), m(a.a, b.a)};
+constexpr Color Mix(Color a, Color b, float t) {        // the fainter one gives less of its colour, or white at 5% would turn everything grey halfway
+    float x = a.a * (1 - t), y = b.a * t, k = x + y > 0 ? y / (x + y) : t;
+    auto m = [](u8 x, u8 y, float t) { return u8(x + (y - x) * t + 0.5f); };
+    return {m(a.r, b.r, k), m(a.g, b.g, k), m(a.b, b.b, k), m(a.a, b.a, t)};
 }
 
 // --------------------------------------------------------------------- style
@@ -156,6 +157,7 @@ constexpr wchar_t App = 0xECAA, List = 0xEA37, Palette = 0xE790, Speed = 0xEC4A,
 constexpr wchar_t Star = 0xE734, StarFill = 0xE735, More = 0xE712, Rename = 0xE8AC, Eject = 0xF847, Delete = 0xE74D, Cut = 0xE8C6;
 constexpr wchar_t Paste = 0xE77F, Grid = 0xF0E2, Filter = 0xE71C, Info = 0xE946, Terminal = 0xE756, Eye = 0xE7B3;
 constexpr wchar_t NewFolder = 0xE8F4, Sidebar = 0xE90C, SplitRight = 0xE90D, SplitDown = 0xE90E, History = 0xE81C;
+constexpr wchar_t Network = 0xE968, Pc = 0xE977, NetDrive = 0xE8CE, Cloud = 0xE753;
 constexpr wchar_t Layers = 0xE81E, ZoomIn = 0xE8A3, ZoomOut = 0xE71F, Bolt = 0xE945, FontSize = 0xE8E9, Undo = 0xE7A7;
 }
 
@@ -343,6 +345,9 @@ struct Ui {
     void OpenDialog(Id id, TextBuf* field = nullptr, int sel_to = -1, bool by_itself = false);
     int Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field = nullptr, bool danger = false,
                const Str* more = nullptr, int more_n = 0, Str cancel = {}, Str problem = {});
+    // Modal question for a name and a password, and whether to remember them. Answers like Dialog. Clear the password after use.
+    void OpenSignIn(Id id, TextBuf& name, TextBuf& word, bool by_itself = false);
+    int SignIn(Id id, Str title, Str detail, TextBuf& name, TextBuf& word, bool& keep, Str confirm = L"Sign in", Str keep_label = L"Remember it on this PC");
     bool IsOpen(Id id) const;
     bool AnyOpen() const;
     void ClosePopup();

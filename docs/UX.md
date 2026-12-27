@@ -141,6 +141,7 @@ clears first the filter and then the marks. A click selects, a double click open
 | `Toast` | A result that can't be seen, or why nothing happened. One line, gone in three seconds | What has to be read or answered. Errors that cost the user something |
 | `Dialog` | A question whose answer is needed now: something final, or a name for something new | Information. Success. Anything that undo can take care of |
 | `Dialog` with `danger` | What can't be undone. The button says what it does: "Delete 12 files" | Moving to the Recycle Bin, or anything else that can be brought back |
+| `SignIn` | A server that asks who the user is, right after the user went there. Say which server, and what was wrong the last time | A password alone, such as for a file: `Dialog` with a `secret` field. Trying a refused password again: that locks accounts |
 | `Progress` | Work of more than half a second whose length is known, with a way to stop it | Work of unknown length: say what is counted so far |
 | `Tooltip` | The name and key of an icon, or text that was cut off | Anything the user needs to know to go on |
 
@@ -178,7 +179,7 @@ These must mean the same everywhere. If an app has no such thing, the key does n
 | F10, Alt+Enter | Menu of the item, properties |
 | Ctrl+B, Alt+P | Side panel, inspector |
 | Ctrl +, Ctrl -, Ctrl+0 | Size of the interface |
-| Tab, F6 | Next pane, if there are two. In a form, Tab goes to the next field |
+| Tab, F6 | Next pane, if there are two. In a form or dialog, Tab goes to the next field or button |
 | Esc | One step back: popup, drag, filter, marks. Never closes the window |
 
 An app's own keys: Ctrl+Shift and a letter, or Alt and a letter. Always show them in the command list, menus and tooltips.

@@ -134,7 +134,7 @@ struct UiState {
     Vec2 press_pos;
     float grab = 0;                 // drag offset or start value, owned by the active widget
     bool latched = false;           // the active press became a drag or a word selection
-    Arr<Id> focusables;
+    Arr<Id> focusables;             // in the order they were drawn
 
     Map<AnimVal> anims;
     u32 frame = 0;
@@ -197,6 +197,7 @@ void UiEnd(Ui& ui);
 void ApplyTheme(Ui& ui);
 Rect CurrentClip(Ui& ui);
 bool LayerBlocked(Ui& ui);
+void MoveFocus(Ui& ui, int first);
 void DrawToast(Ui& ui);
 void DragFinish();                              // waits for what SaveDrop is still writing
 void DrawFrame();                               // right now, unless one is being drawn

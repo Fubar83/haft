@@ -325,6 +325,22 @@ static void DrawTooltip(Ui& ui) {
     s.layer = 0;
 }
 
+// Tab moves keyboard focus through what was drawn, in that order. first: only through what came after so many others.
+void MoveFocus(Ui& ui, int first) {
+    UiState& s = *ui.st;
+    int n = s.focusables.n - first;
+    if (n <= 0) return;
+    bool fwd = ui.Key(VK_TAB), back = ui.Key(VK_TAB, ModShift);
+    if (!fwd && !back) return;
+    int at = -1;
+    for (int i = 0; i < n; i++) if (s.focusables[first + i] == s.focus) at = i;
+    at = at < 0 ? (fwd ? 0 : n - 1) : (at + (fwd ? 1 : n - 1)) % n;
+    s.focus = s.focusables[first + at];
+    s.focus_set = s.focus_seen = true;
+    s.ring = true;
+    ui.Redraw();
+}
+
 void UiEnd(Ui& ui) {
     UiState& s = *ui.st;
     if (s.hot != s.hot_prev) s.hot_since = ui.time;
@@ -332,18 +348,7 @@ void UiEnd(Ui& ui) {
     DrawTooltip(ui);
     DrawToast(ui);
 
-    // Tab moves keyboard focus through whatever was drawn, in drawing order.
-    bool fwd = ui.Key(VK_TAB), back = ui.Key(VK_TAB, ModShift);
-    if ((fwd || back) && s.focusables.n) {
-        int at = -1;
-        for (int i = 0; i < s.focusables.n; i++) if (s.focusables[i] == s.focus) at = i;
-        int n = s.focusables.n;
-        at = at < 0 ? (fwd ? 0 : n - 1) : (at + (fwd ? 1 : n - 1)) % n;
-        s.focus = s.focusables[at];
-        s.focus_set = s.focus_seen = true;
-        s.ring = true;
-        ui.Redraw();
-    }
+    MoveFocus(ui, 0);
     if (ui.Key(VK_ESCAPE) && s.focus && !s.focus_set) { s.focus = 0; ui.Redraw(); }
     if (s.in.pressed[0] && !s.focus_set) s.focus = 0;
     if (s.focus && !s.focus_seen && !s.focus_set) s.focus = 0;

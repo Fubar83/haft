@@ -132,6 +132,7 @@ static void SetMouse(POINT client) { s_ui.mouse = {(client.x + 0.5f) / s_ui.scal
 
 static void ButtonEvent(int b, bool down) {
     Input& in = s_state.in;
+    if (IsIconic(s_hwnd) && (down || !in.down[b])) return;     // on its way to being minimized: it would only be acted on when the window comes back
     in.down[b] = down;
     (down ? in.pressed : in.released)[b] = true;
     if (down && b == 0) {
@@ -320,6 +321,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
+        if (IsIconic(hwnd)) break;                  // it would only be acted on when the window comes back
         in.keys.Push({(int)wp, s_ui.ModsDown()});
         in.char_due = MapVirtualKeyW((UINT)wp, MAPVK_VK_TO_CHAR) != 0;
         in.skip_char = false;
@@ -327,7 +329,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (msg == WM_SYSKEYDOWN && (wp == VK_F4 || wp == VK_SPACE)) break;      // leave Alt+F4 and Alt+Space to Windows
         return 0;
     case WM_CHAR:
-        if (wp >= 32 && !in.skip_char) in.chars.Push((wchar_t)wp);
+        if (wp >= 32 && !in.skip_char && !IsIconic(hwnd)) in.chars.Push((wchar_t)wp);
         in.char_due = in.skip_char = false;
         s_ui.Redraw();
         return 0;
@@ -364,7 +366,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 // A press or release must be seen by a frame before later input moves the mouse elsewhere.
 static bool EdgePending() {
-    if (IsIconic(s_hwnd)) return false;     // no frames while minimized, so nothing would ever clear them
+    if (!s_ready || IsIconic(s_hwnd)) return false;     // no frames while minimized or once it is closed, so nothing would ever clear them
     for (int i = 0; i < 5; i++) if (s_state.in.pressed[i] || s_state.in.released[i]) return true;
     return false;
 }
@@ -375,7 +377,7 @@ static bool IsModifier(int vk) { return (vk >= VK_SHIFT && vk <= VK_MENU) || vk 
 static bool Types(int vk, u32 mods) { return !(mods & (ModCtrl | ModAlt)) && (MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) & 0x7FFFFFFF) >= 32; }
 static bool KeyPending() {
     MSG m;
-    if (IsIconic(s_hwnd) || !PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE)) return false;
+    if (!s_ready || IsIconic(s_hwnd) || !PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE)) return false;
     bool down = m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN;
     if (!(down && !IsModifier((int)m.wParam)) && !(m.message == WM_CHAR && m.wParam >= 32)) return false;
     Input& in = s_state.in;
