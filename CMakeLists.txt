@@ -25,7 +25,7 @@ endforeach()
 add_library(haft STATIC
   include/haft.h src/internal.h
   src/gfx.cpp src/text.cpp src/ui.cpp src/widgets.cpp src/app.cpp
-  src/entry.cpp src/drag.cpp src/images.cpp src/popup.cpp src/tabs.cpp
+  src/entry.cpp src/drag.cpp src/images.cpp src/popup.cpp src/tabs.cpp src/hotkey.cpp
   ${GEN}/ui_vs.h ${GEN}/ui_ps.h)
 target_compile_features(haft PUBLIC cxx_std_20)
 target_include_directories(haft PUBLIC include PRIVATE src ${GEN})

@@ -170,7 +170,7 @@ struct UiState {
     int tip_len = 0;
 
     // Editing state for whichever text field has focus
-    Id edit = 0;
+    Id edit = 0, edited = 0;    // edited: the last one, whose caret is still known
     int caret = 0, anchor = 0;
     int sel_from = 0, sel_to = -1;  // selection to apply when a field gains focus
     float edit_scroll = 0;

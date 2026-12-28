@@ -74,6 +74,7 @@ with `atexit` are not run. Global constructors are.
 | `src/ui.cpp` | Ids, input, focus, animation, themes |
 | `src/widgets.cpp`, `src/tabs.cpp` | Widgets, tab strip |
 | `src/popup.cpp` | Menus, palette, dialogs, toasts, fuzzy matching |
+| `src/hotkey.cpp` | Keys that the user chooses |
 | `src/drag.cpp` | Drag and drop with other programs |
 | `src/app.cpp`, `src/entry.cpp` | Window, message loop, frame scheduling; startup |
 | `examples/hello.cpp` | The app above |

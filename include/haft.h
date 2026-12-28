@@ -211,6 +211,12 @@ struct Column { Str title; float width; float min_width; Align align = Align::Le
 
 enum class ButtonKind : u8 { Normal, Primary, Ghost };
 enum Mods : u32 { ModNone = 0, ModCtrl = 1, ModShift = 2, ModAlt = 4 };
+
+// A key with what is held down, for apps that let the user choose. vk 0 is none.
+struct Hotkey { int vk = 0; u32 mods = 0; bool operator==(const Hotkey& o) const { return vk == o.vk && mods == o.mods; } };
+Str KeyText(Hotkey k, wchar_t (&buf)[48], bool stored = false);     // as on the key caps: Ctrl+Shift+N. stored: the same on every keyboard, for settings
+Hotkey KeyFrom(Str s);                          // back from what was stored
+Str KeyProblem(Hotkey k);                       // why an app can't have it, such as a letter alone. Empty if it can
 enum class Cursor : u8 { Arrow, Text, SizeWE, SizeNS, Hand };
 
 struct Stats {
@@ -305,6 +311,10 @@ struct Ui {
     bool Segmented(Rect r, Id id, const Str* items, int count, int& selected);
     void Progress(Rect r, float t, Color c);
     bool TextField(Rect r, Id id, TextBuf& buf, Str placeholder, wchar_t glyph = 0, bool flat = false);
+    void Insert(Id field, TextBuf& buf, Str text);      // where the caret is in that field, or was last. Goes back to it
+    // Takes the next keys that are pressed. Backspace clears it; Tab, Enter and Esc are for what it is in. why: what was wrong with
+    // those pressed last. It is kept by the app, which should show it. Returns true if k changed.
+    bool KeyField(Rect r, Id id, Hotkey& k, Str& why);
     bool Splitter(Rect handle, Id id, float& value, float lo, float hi, bool vertical = false);
     bool Section(Rect r, Str title, wchar_t glyph, bool& open);     // collapsible heading
     void Toast(Str text, wchar_t glyph = 0);
@@ -345,6 +355,11 @@ struct Ui {
     void OpenDialog(Id id, TextBuf* field = nullptr, int sel_to = -1, bool by_itself = false);
     int Dialog(Id id, Str title, Str detail, Str confirm, TextBuf* field = nullptr, bool danger = false,
                const Str* more = nullptr, int more_n = 0, Str cancel = {}, Str problem = {});
+    // The same with the app's own fields in it. body draws them in a place of that height, and returns true if that answers the question.
+    // Open it with OpenDialog and then Focus the first field. With a problem, or while it isn't ready (something is still empty, which
+    // detail should say), it can't be confirmed; more answers still work.
+    int Form(Id id, Str title, Str detail, Str confirm, float height, bool (*body)(Ui& ui, Rect r, void* ctx), void* ctx,
+             const Str* more = nullptr, int more_n = 0, Str problem = {}, bool ready = true);
     // Modal question for a name and a password, and whether to remember them. Answers like Dialog. Clear the password after use.
     void OpenSignIn(Id id, TextBuf& name, TextBuf& word, bool by_itself = false);
     int SignIn(Id id, Str title, Str detail, TextBuf& name, TextBuf& word, bool& keep, Str confirm = L"Sign in", Str keep_label = L"Remember it on this PC");
@@ -416,6 +431,7 @@ wchar_t FoldCase(wchar_t c);
 void Warm();        // optional, before Run: starts loading the graphics driver. Call it as soon as it is certain that there will be a window
 int Run(const AppDesc& desc);
 bool HandOver(u32 id, Str text);    // before Run: gives text to a window with this id that is already open. False if there is none, or it did not take it
+int OpenWindows(u32 id);            // before Run: how many windows with this id there are
 // Another window is another process of the same program. args: its command line; tab: what StartTab returns there.
 bool NewWindow(const wchar_t* args, Str tab = {});
 Str StartTab();                     // empty if there is none

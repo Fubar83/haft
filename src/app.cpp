@@ -499,6 +499,11 @@ void TellWindows() {
     for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"haft", nullptr));) if (h != s_hwnd && SameApp(h)) PostMessageW(h, WM_TOLD, 0, 0);
 }
 
+int OpenWindows(u32 id) {
+    int n = 0;
+    for (HWND h = nullptr; id && (h = FindWindowExW(nullptr, h, L"haft", nullptr));) n += (u32)(ULONG_PTR)GetPropW(h, kIdProp) == id;
+    return n;
+}
 bool HandOver(u32 id, Str text) {
     for (HWND h = nullptr; id && (h = FindWindowExW(nullptr, h, L"haft", nullptr));) {
         if ((u32)(ULONG_PTR)GetPropW(h, kIdProp) != id) continue;

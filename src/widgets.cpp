@@ -367,6 +367,16 @@ static int StepWord(const TextBuf& b, int i, int dir) {
     return i;
 }
 
+void Ui::Insert(Id field, TextBuf& b, Str text) {
+    UiState& s = *st;
+    if (s.edited != field) s.caret = s.anchor = b.len;
+    s.caret = Clamp(s.caret, 0, b.len);
+    s.anchor = Clamp(s.anchor, 0, b.len);
+    ReplaceSel(s, b, text, false);
+    Focus(field, s.caret, s.caret);
+    Redraw();
+}
+
 bool Ui::TextField(Rect r, Id id, TextBuf& b, Str placeholder, wchar_t glyph, bool flat) {
     UiState& s = *st;
     TextStyle ts{};
@@ -384,7 +394,7 @@ bool Ui::TextField(Rect r, Id id, TextBuf& b, Str placeholder, wchar_t glyph, bo
     if (glyph) { ic = in.CutLeft(14); in.CutLeft(8); }
 
     if (focus && s.edit != id) {        // just gained focus: select everything
-        s.edit = id;
+        s.edit = s.edited = id;
         s.anchor = Min(s.sel_from, b.len);
         s.caret = s.sel_to < 0 ? b.len : Min(s.sel_to, b.len);
         s.sel_from = 0;

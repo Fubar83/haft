@@ -113,6 +113,7 @@ An action that can't be used now is grey in a bar, so that nothing jumps, and le
 | `Checkbox` | Choices in a form or dialog, or several from a list | Turning something on right away: `Toggle`. One of several: `Segmented` |
 | `Segmented` | One of two to five short choices, all worth seeing | More, or long names: a `Button` that opens a `Menu`. Moving between places: tabs |
 | `Slider` | A value where the feel matters more than the number, seen at once | Exact numbers: `TextField` |
+| `KeyField` | A key that the user chooses, up to three side by side. Show `why` below, and which command loses the key | Text. Keys that must stay as they are, such as the arrows in a list |
 | `TextField` | A line of text. As a filter or search with `icon::Search`, or `flat` in a bar | Several lines, which Haft can't do yet. Choosing among known values: `Palette` |
 
 There is no drop-down list, date picker or spin box. Use a button with a menu, and text that is understood generously.
@@ -141,6 +142,7 @@ clears first the filter and then the marks. A click selects, a double click open
 | `Toast` | A result that can't be seen, or why nothing happened. One line, gone in three seconds | What has to be read or answered. Errors that cost the user something |
 | `Dialog` | A question whose answer is needed now: something final, or a name for something new | Information. Success. Anything that undo can take care of |
 | `Dialog` with `danger` | What can't be undone. The button says what it does: "Delete 12 files" | Moving to the Recycle Bin, or anything else that can be brought back |
+| `Form` | A few fields that belong together and are filled in at once, with the names of the fields in a column on the left | One line of text: `Dialog` with a field. More than fits at 520 x 340. Settings that could work at once: a command or `Toggle` each |
 | `SignIn` | A server that asks who the user is, right after the user went there. Say which server, and what was wrong the last time | A password alone, such as for a file: `Dialog` with a `secret` field. Trying a refused password again: that locks accounts |
 | `Progress` | Work of more than half a second whose length is known, with a way to stop it | Work of unknown length: say what is counted so far |
 | `Tooltip` | The name and key of an icon, or text that was cut off | Anything the user needs to know to go on |
@@ -183,6 +185,14 @@ These must mean the same everywhere. If an app has no such thing, the key does n
 | Esc | One step back: popup, drag, filter, marks. Never closes the window |
 
 An app's own keys: Ctrl+Shift and a letter, or Alt and a letter. Always show them in the command list, menus and tooltips.
+
+An app may let the user choose other keys. Then:
+
+- The table above is what they are at first. Each key does one thing: giving it to a command takes it from the one that had it, and the
+  form says which that is before it is saved.
+- Every place that names a key shows the one that works now. A command without a key is called by its name.
+- `KeyProblem` says which keys can't be chosen, such as letters alone, and why. While text is typed, the keys that a text field needs are its own.
+- One command puts all the usual keys back.
 
 ## Tabs and windows
 
